@@ -1,0 +1,16 @@
+C:\openrails-master\Program\Contrib.DataCollector.exe
+C:\openrails-master\Program\Contrib.DataCollector.deps.json
+C:\openrails-master\Program\Contrib.DataCollector.runtimeconfig.json
+C:\openrails-master\Program\Contrib.DataCollector.dll
+C:\openrails-master\Program\Contrib.DataCollector.pdb
+C:\openrails-master\Source\Contrib\DataCollector\obj\Release\DataCollector.csproj.AssemblyReference.cache
+C:\openrails-master\Source\Contrib\DataCollector\obj\Release\DataCollector.GeneratedMSBuildEditorConfig.editorconfig
+C:\openrails-master\Source\Contrib\DataCollector\obj\Release\DataCollector.AssemblyInfoInputs.cache
+C:\openrails-master\Source\Contrib\DataCollector\obj\Release\DataCollector.AssemblyInfo.cs
+C:\openrails-master\Source\Contrib\DataCollector\obj\Release\DataCollector.csproj.CoreCompileInputs.cache
+C:\openrails-master\Source\Contrib\DataCollector\obj\Release\DataColl.9903081B.Up2Date
+C:\openrails-master\Source\Contrib\DataCollector\obj\Release\Contrib.DataCollector.dll
+C:\openrails-master\Source\Contrib\DataCollector\obj\Release\refint\Contrib.DataCollector.dll
+C:\openrails-master\Source\Contrib\DataCollector\obj\Release\Contrib.DataCollector.pdb
+C:\openrails-master\Source\Contrib\DataCollector\obj\Release\DataCollector.genruntimeconfig.cache
+C:\openrails-master\Source\Contrib\DataCollector\obj\Release\ref\Contrib.DataCollector.dll

@@ -1,0 +1,14 @@
+C:\openrails-master\Program\Contrib.LibAE.dll.config
+C:\openrails-master\Program\Contrib.LibAE.deps.json
+C:\openrails-master\Program\Contrib.LibAE.dll
+C:\openrails-master\Program\Contrib.LibAE.pdb
+C:\openrails-master\Source\Contrib\ActivityEditor\LibAE\obj\Release\LibAE.csproj.AssemblyReference.cache
+C:\openrails-master\Source\Contrib\ActivityEditor\LibAE\obj\Release\LibAE.GeneratedMSBuildEditorConfig.editorconfig
+C:\openrails-master\Source\Contrib\ActivityEditor\LibAE\obj\Release\LibAE.AssemblyInfoInputs.cache
+C:\openrails-master\Source\Contrib\ActivityEditor\LibAE\obj\Release\LibAE.AssemblyInfo.cs
+C:\openrails-master\Source\Contrib\ActivityEditor\LibAE\obj\Release\LibAE.csproj.CoreCompileInputs.cache
+C:\openrails-master\Source\Contrib\ActivityEditor\LibAE\obj\Release\LibAE.csproj.Up2Date
+C:\openrails-master\Source\Contrib\ActivityEditor\LibAE\obj\Release\Contrib.LibAE.dll
+C:\openrails-master\Source\Contrib\ActivityEditor\LibAE\obj\Release\refint\Contrib.LibAE.dll
+C:\openrails-master\Source\Contrib\ActivityEditor\LibAE\obj\Release\Contrib.LibAE.pdb
+C:\openrails-master\Source\Contrib\ActivityEditor\LibAE\obj\Release\ref\Contrib.LibAE.dll

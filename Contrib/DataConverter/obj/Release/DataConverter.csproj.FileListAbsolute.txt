@@ -1,0 +1,16 @@
+C:\openrails-master\Program\Contrib.DataConverter.exe
+C:\openrails-master\Program\Contrib.DataConverter.deps.json
+C:\openrails-master\Program\Contrib.DataConverter.runtimeconfig.json
+C:\openrails-master\Program\Contrib.DataConverter.dll
+C:\openrails-master\Program\Contrib.DataConverter.pdb
+C:\openrails-master\Source\Contrib\DataConverter\obj\Release\DataConverter.csproj.AssemblyReference.cache
+C:\openrails-master\Source\Contrib\DataConverter\obj\Release\DataConverter.GeneratedMSBuildEditorConfig.editorconfig
+C:\openrails-master\Source\Contrib\DataConverter\obj\Release\DataConverter.AssemblyInfoInputs.cache
+C:\openrails-master\Source\Contrib\DataConverter\obj\Release\DataConverter.AssemblyInfo.cs
+C:\openrails-master\Source\Contrib\DataConverter\obj\Release\DataConverter.csproj.CoreCompileInputs.cache
+C:\openrails-master\Source\Contrib\DataConverter\obj\Release\DataConv.7C4DC41E.Up2Date
+C:\openrails-master\Source\Contrib\DataConverter\obj\Release\Contrib.DataConverter.dll
+C:\openrails-master\Source\Contrib\DataConverter\obj\Release\refint\Contrib.DataConverter.dll
+C:\openrails-master\Source\Contrib\DataConverter\obj\Release\Contrib.DataConverter.pdb
+C:\openrails-master\Source\Contrib\DataConverter\obj\Release\DataConverter.genruntimeconfig.cache
+C:\openrails-master\Source\Contrib\DataConverter\obj\Release\ref\Contrib.DataConverter.dll

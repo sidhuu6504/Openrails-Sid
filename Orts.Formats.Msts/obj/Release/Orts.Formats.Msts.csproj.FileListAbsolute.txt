@@ -1,0 +1,14 @@
+C:\openrails-master\Program\Orts.Formats.Msts.xml
+C:\openrails-master\Program\Orts.Formats.Msts.deps.json
+C:\openrails-master\Program\Orts.Formats.Msts.dll
+C:\openrails-master\Program\Orts.Formats.Msts.pdb
+C:\openrails-master\Source\Orts.Formats.Msts\obj\Release\Orts.Formats.Msts.csproj.AssemblyReference.cache
+C:\openrails-master\Source\Orts.Formats.Msts\obj\Release\Orts.Formats.Msts.GeneratedMSBuildEditorConfig.editorconfig
+C:\openrails-master\Source\Orts.Formats.Msts\obj\Release\Orts.Formats.Msts.AssemblyInfoInputs.cache
+C:\openrails-master\Source\Orts.Formats.Msts\obj\Release\Orts.Formats.Msts.AssemblyInfo.cs
+C:\openrails-master\Source\Orts.Formats.Msts\obj\Release\Orts.Formats.Msts.csproj.CoreCompileInputs.cache
+C:\openrails-master\Source\Orts.Formats.Msts\obj\Release\Orts.For.67A8E5A3.Up2Date
+C:\openrails-master\Source\Orts.Formats.Msts\obj\Release\Orts.Formats.Msts.dll
+C:\openrails-master\Source\Orts.Formats.Msts\obj\Release\refint\Orts.Formats.Msts.dll
+C:\openrails-master\Source\Orts.Formats.Msts\obj\Release\Orts.Formats.Msts.pdb
+C:\openrails-master\Source\Orts.Formats.Msts\obj\Release\ref\Orts.Formats.Msts.dll

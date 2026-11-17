@@ -1,0 +1,36 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup />
+  <ItemGroup>
+    <Compile Update="ContentForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="ImportExportSaveForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="KeyInputEditControl.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="MainForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Options.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="OptionsRailDriver.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="RDButtonInputControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="ResumeForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="TelemetryForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="TestingForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+  </ItemGroup>
+</Project>

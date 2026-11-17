@@ -1,0 +1,14 @@
+C:\openrails-master\Program\Orts.Parsers.Msts.xml
+C:\openrails-master\Program\Orts.Parsers.Msts.deps.json
+C:\openrails-master\Program\Orts.Parsers.Msts.dll
+C:\openrails-master\Program\Orts.Parsers.Msts.pdb
+C:\openrails-master\Source\Orts.Parsers.Msts\obj\Release\Orts.Parsers.Msts.csproj.AssemblyReference.cache
+C:\openrails-master\Source\Orts.Parsers.Msts\obj\Release\Orts.Parsers.Msts.GeneratedMSBuildEditorConfig.editorconfig
+C:\openrails-master\Source\Orts.Parsers.Msts\obj\Release\Orts.Parsers.Msts.AssemblyInfoInputs.cache
+C:\openrails-master\Source\Orts.Parsers.Msts\obj\Release\Orts.Parsers.Msts.AssemblyInfo.cs
+C:\openrails-master\Source\Orts.Parsers.Msts\obj\Release\Orts.Parsers.Msts.csproj.CoreCompileInputs.cache
+C:\openrails-master\Source\Orts.Parsers.Msts\obj\Release\Orts.Parsers.Msts.dll
+C:\openrails-master\Source\Orts.Parsers.Msts\obj\Release\refint\Orts.Parsers.Msts.dll
+C:\openrails-master\Source\Orts.Parsers.Msts\obj\Release\Orts.Parsers.Msts.pdb
+C:\openrails-master\Source\Orts.Parsers.Msts\obj\Release\ref\Orts.Parsers.Msts.dll
+C:\openrails-master\Source\Orts.Parsers.Msts\obj\Release\Orts.Par.DD277C52.Up2Date

@@ -1,0 +1,16 @@
+C:\openrails-master\Program\OpenRails.exe
+C:\openrails-master\Program\OpenRails.xml
+C:\openrails-master\Program\OpenRails.deps.json
+C:\openrails-master\Program\OpenRails.runtimeconfig.json
+C:\openrails-master\Program\OpenRails.dll
+C:\openrails-master\Program\OpenRails.pdb
+C:\openrails-master\Source\Launcher\obj\Release\Launcher.GeneratedMSBuildEditorConfig.editorconfig
+C:\openrails-master\Source\Launcher\obj\Release\Launcher.AssemblyInfoInputs.cache
+C:\openrails-master\Source\Launcher\obj\Release\Launcher.AssemblyInfo.cs
+C:\openrails-master\Source\Launcher\obj\Release\Launcher.csproj.CoreCompileInputs.cache
+C:\openrails-master\Source\Launcher\obj\Release\OpenRails.dll
+C:\openrails-master\Source\Launcher\obj\Release\refint\OpenRails.dll
+C:\openrails-master\Source\Launcher\obj\Release\OpenRails.pdb
+C:\openrails-master\Source\Launcher\obj\Release\Launcher.genruntimeconfig.cache
+C:\openrails-master\Source\Launcher\obj\Release\ref\OpenRails.dll
+C:\openrails-master\Source\Launcher\obj\Release\Launcher.csproj.Up2Date

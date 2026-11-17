@@ -1,0 +1,16 @@
+C:\openrails-master\Program\Contrib.DataValidator.exe
+C:\openrails-master\Program\Contrib.DataValidator.deps.json
+C:\openrails-master\Program\Contrib.DataValidator.runtimeconfig.json
+C:\openrails-master\Program\Contrib.DataValidator.dll
+C:\openrails-master\Program\Contrib.DataValidator.pdb
+C:\openrails-master\Source\Contrib\DataValidator\obj\Release\DataValidator.csproj.AssemblyReference.cache
+C:\openrails-master\Source\Contrib\DataValidator\obj\Release\DataValidator.GeneratedMSBuildEditorConfig.editorconfig
+C:\openrails-master\Source\Contrib\DataValidator\obj\Release\DataValidator.AssemblyInfoInputs.cache
+C:\openrails-master\Source\Contrib\DataValidator\obj\Release\DataValidator.AssemblyInfo.cs
+C:\openrails-master\Source\Contrib\DataValidator\obj\Release\DataValidator.csproj.CoreCompileInputs.cache
+C:\openrails-master\Source\Contrib\DataValidator\obj\Release\DataVali.D3BEF672.Up2Date
+C:\openrails-master\Source\Contrib\DataValidator\obj\Release\Contrib.DataValidator.dll
+C:\openrails-master\Source\Contrib\DataValidator\obj\Release\refint\Contrib.DataValidator.dll
+C:\openrails-master\Source\Contrib\DataValidator\obj\Release\Contrib.DataValidator.pdb
+C:\openrails-master\Source\Contrib\DataValidator\obj\Release\DataValidator.genruntimeconfig.cache
+C:\openrails-master\Source\Contrib\DataValidator\obj\Release\ref\Contrib.DataValidator.dll

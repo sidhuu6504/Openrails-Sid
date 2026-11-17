@@ -1,0 +1,51 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup />
+  <ItemGroup>
+    <Compile Update="AboutActEdit.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="ActionProperties\ControlStartProperties.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="ActionProperties\ControlStoppedProperties.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="ActionProperties\HornProperties.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Activity\StartActivity.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Activity\WaitActivity.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Engine\ActEditor.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Engine\SimpleTextEd.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Engine\Viewer2D.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Preference\Options.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Route Metadata\BufferInterface.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Route Metadata\ConnectorInterface.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Route Metadata\StationDisplay.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Route Metadata\TrackSegmentInterface.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Wizard\WizardForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+  </ItemGroup>
+</Project>

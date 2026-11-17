@@ -1,0 +1,14 @@
+C:\openrails-master\Program\Orts.Common.xml
+C:\openrails-master\Program\Orts.Common.deps.json
+C:\openrails-master\Program\Orts.Common.dll
+C:\openrails-master\Program\Orts.Common.pdb
+C:\openrails-master\Source\Orts.Common\obj\Release\Orts.Common.csproj.AssemblyReference.cache
+C:\openrails-master\Source\Orts.Common\obj\Release\Orts.Common.GeneratedMSBuildEditorConfig.editorconfig
+C:\openrails-master\Source\Orts.Common\obj\Release\Orts.Common.AssemblyInfoInputs.cache
+C:\openrails-master\Source\Orts.Common\obj\Release\Orts.Common.AssemblyInfo.cs
+C:\openrails-master\Source\Orts.Common\obj\Release\Orts.Common.csproj.CoreCompileInputs.cache
+C:\openrails-master\Source\Orts.Common\obj\Release\Orts.Com.B49BABA4.Up2Date
+C:\openrails-master\Source\Orts.Common\obj\Release\Orts.Common.dll
+C:\openrails-master\Source\Orts.Common\obj\Release\refint\Orts.Common.dll
+C:\openrails-master\Source\Orts.Common\obj\Release\Orts.Common.pdb
+C:\openrails-master\Source\Orts.Common\obj\Release\ref\Orts.Common.dll
