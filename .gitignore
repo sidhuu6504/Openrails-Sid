@@ -1,0 +1,7 @@
+# Visual Studio and MSBuild output
+.vs/
+[Bb]in/
+[Oo]bj/
+/artifacts/
+/openrails-build.log
+/openrails-release.log
