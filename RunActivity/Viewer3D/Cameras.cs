@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -787,6 +787,7 @@ namespace Orts.Viewer3D
         public override TrainCar AttachedCar { get { return attachedCar; } }
         public bool tiltingLand;
         protected Vector3 attachedLocation;
+        protected virtual Vector3 RideOffset => Vector3.Zero;
         protected WorldPosition LookedAtPosition = new WorldPosition();
         protected AttachedCamera(Viewer viewer)
             : base(viewer)
@@ -904,6 +905,7 @@ namespace Orts.Viewer3D
                     cameraLocation.Location.Y = attachedLocation.Y;
                     cameraLocation.Location.Z = attachedLocation.Z;
                 }
+                cameraLocation.Location += RideOffset;
                 cameraLocation.Location.Z *= -1;
                 cameraLocation.Location = Vector3.Transform(cameraLocation.Location, worldPosition.XNAMatrix);
                 cameraLocation.Location.Z *= -1;
@@ -928,6 +930,7 @@ namespace Orts.Viewer3D
                 lookAtPosition.Y += attachedLocation.Y;
                 lookAtPosition.Z += attachedLocation.Z;
             }
+            lookAtPosition += RideOffset;
             lookAtPosition.Z *= -1;
             lookAtPosition = Vector3.Transform(lookAtPosition, Viewer.Camera is TrackingCamera ? LookedAtPosition.XNAMatrix : attachedCar.WorldPosition.XNAMatrix);
             // Don't forget to rotate the up vector so the camera rotates with us.
@@ -946,25 +949,7 @@ namespace Orts.Viewer3D
         public override void Update(ElapsedTime elapsedTime)
         {
             if (attachedCar != null)
-            {
-                cameraLocation.TileX = attachedCar.WorldPosition.TileX;
-                cameraLocation.TileZ = attachedCar.WorldPosition.TileZ;
-                if (IsCameraFlipped())
-                {
-                    cameraLocation.Location.X = -attachedLocation.X;
-                    cameraLocation.Location.Y = attachedLocation.Y;
-                    cameraLocation.Location.Z = -attachedLocation.Z;
-                }
-                else
-                {
-                    cameraLocation.Location.X = attachedLocation.X;
-                    cameraLocation.Location.Y = attachedLocation.Y;
-                    cameraLocation.Location.Z = attachedLocation.Z;
-                }
-                cameraLocation.Location.Z *= -1;
-                cameraLocation.Location = Vector3.Transform(cameraLocation.Location, attachedCar.WorldPosition.XNAMatrix);
-                cameraLocation.Location.Z *= -1;
-            }
+                UpdateLocation(attachedCar.WorldPosition);
             UpdateRotation(elapsedTime);
             UpdateListener();
         }
@@ -1612,9 +1597,67 @@ namespace Orts.Viewer3D
 
     public abstract class NonTrackingCamera : AttachedCamera
     {
+        const float MaxSwayM = 0.045f;
+        const float SwayPerAcceleration = 0.030f;
+        const float SwayResponseSeconds = 0.28f;
+        float longitudinalSway;
+        Vector3 vibrationOffset;
+
+        protected virtual bool HasRideMotion => false;
+        protected override Vector3 RideOffset => vibrationOffset + new Vector3(0, 0, longitudinalSway);
+
         public NonTrackingCamera(Viewer viewer)
             : base(viewer)
         {
+        }
+
+        protected override void SetCameraCar(TrainCar car)
+        {
+            if (car != attachedCar || Viewer.Camera != this)
+            {
+                longitudinalSway = 0;
+                vibrationOffset = Vector3.Zero;
+            }
+            base.SetCameraCar(car);
+        }
+
+        public override void Update(ElapsedTime elapsedTime)
+        {
+            var seconds = elapsedTime.ClockSeconds;
+            if (HasRideMotion && attachedCar != null && seconds > 0)
+            {
+                var speed = Math.Abs(attachedCar.SpeedMpS);
+                var acceleration = attachedCar.AccelerationMpSS;
+                // The player locomotive's speed is relative to the active cab, while
+                // the offset is applied in the car's fixed coordinate system.
+                if (attachedCar == Viewer.PlayerLocomotive && ((MSTSLocomotive)attachedCar).UsingRearCab)
+                    acceleration = -acceleration;
+
+                var targetSway = speed > 0.03f && float.IsFinite(acceleration)
+                    ? MathHelper.Clamp(-acceleration * SwayPerAcceleration, -MaxSwayM, MaxSwayM)
+                    : 0;
+                var response = 1 - (float)Math.Exp(-seconds / SwayResponseSeconds);
+                longitudinalSway = MathHelper.Lerp(longitudinalSway, targetSway, response);
+                if (targetSway == 0 && Math.Abs(longitudinalSway) < 0.0001f)
+                    longitudinalSway = 0;
+
+            }
+
+            if (HasRideMotion)
+            {
+                var trainSpeed = Math.Abs(attachedCar?.Train?.SpeedMpS ?? 0f);
+                vibrationOffset = Vector3.Zero;
+                if (trainSpeed > 1.0f)
+                {
+                    var time = (float)Viewer.Simulator.ClockTime;
+                    var speedFactor = trainSpeed / 20.0f;
+                    vibrationOffset = new Vector3(
+                        (float)Math.Sin(time * 7.5f) * 0.002f * speedFactor,
+                        (float)Math.Sin(time * 6.0f) * 0.002f * speedFactor,
+                        (float)Math.Sin(time * 5.0f) * 0.002f * speedFactor);
+                }
+            }
+            base.Update(elapsedTime);
         }
 
         public override void HandleUserInput(ElapsedTime elapsedTime)
@@ -1701,6 +1744,7 @@ namespace Orts.Viewer3D
 
     public class InsideThreeDimCamera : NonTrackingCamera
     {
+        protected override bool HasRideMotion => true;
         public override float NearPlane { get { return 0.1f; } }
 
         public InsideThreeDimCamera(Viewer viewer)
@@ -1726,20 +1770,10 @@ namespace Orts.Viewer3D
         {
             var trainCars = GetCameraCars();
             if (trainCars.Count == 0) return;//may not have passenger or 3d cab viewpoints
+            var carIndex = trainCars.IndexOf(attachedCar);
             if (sameCamera)
-            {
-                if (!trainCars.Contains(attachedCar)) { attachedCar = trainCars.First(); }
-                else if (trainCars.IndexOf(attachedCar) < trainCars.Count - 1)
-                {
-                    attachedCar = trainCars[trainCars.IndexOf(attachedCar) + 1];
-                }
-                else attachedCar = trainCars.First();
-            }
-            else
-            {
-                if (!trainCars.Contains(attachedCar)) attachedCar = trainCars.First();
-            }
-            SetCameraCar(attachedCar);
+                carIndex = (carIndex + 1) % trainCars.Count;
+            SetCameraCar(trainCars[Math.Max(carIndex, 0)]);
         }
 
         public override void HandleUserInput(ElapsedTime elapsedTime)
@@ -2130,6 +2164,7 @@ namespace Orts.Viewer3D
 
     public class CabCamera : NonTrackingCamera
     {
+        protected override bool HasRideMotion => true;
         private readonly SavingProperty<bool> LetterboxProperty;
         protected int[] sideLocation = new int[2];
         public int SideLocation { get { return attachedCar == null? sideLocation[0] : (attachedCar as MSTSLocomotive).UsingRearCab ? sideLocation[1] : sideLocation[0]; } }
