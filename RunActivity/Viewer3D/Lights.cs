@@ -114,6 +114,7 @@ namespace Orts.Viewer3D
         List<LightPrimitive> LightPrimitives = new List<LightPrimitive>();
 
         LightConePrimitive ActiveLightCone;
+        bool allowPantographCast;
         public bool HasLightCone;
         public float LightConeFadeIn;
         public float LightConeFadeOut;
@@ -189,6 +190,7 @@ namespace Orts.Viewer3D
             Console.WriteLine();
 #endif
 
+            allowPantographCast = CanCastPantographLight();
             UpdateActiveLightCone();
         }
 
@@ -205,7 +207,8 @@ namespace Orts.Viewer3D
 
         void UpdateActiveLightCone()
         {
-            var newLightCone = (LightConePrimitive)LightPrimitives.FirstOrDefault(lm => lm is LightConePrimitive && lm.Enabled);
+            var newLightCone = LightPrimitives.OfType<LightConePrimitive>()
+                .FirstOrDefault(cone => cone.Enabled && (allowPantographCast || !cone.IsPantographSpark));
 
             // Fade-in should be NEW headlight.
             if ((ActiveLightCone == null) && (newLightCone != null))
@@ -214,7 +217,7 @@ namespace Orts.Viewer3D
                 LightConeFadeIn = 0;
 
             // Fade-out should be OLD headlight.
-            if ((ActiveLightCone != null) && (newLightCone == null))
+            if (ActiveLightCone != null && newLightCone == null && (allowPantographCast || !ActiveLightCone.IsPantographSpark))
                 LightConeFadeOut = ActiveLightCone.Light.FadeOut;
             else
                 LightConeFadeOut = 0;
@@ -240,13 +243,20 @@ namespace Orts.Viewer3D
 
         public void PrepareFrame(RenderFrame frame, ElapsedTime elapsedTime)
         {
-            if (UpdateState())
+            bool lightStateChanged = UpdateState();
+            if (lightStateChanged)
             {
                 foreach (var lightPrimitive in LightPrimitives)
                     lightPrimitive.UpdateState(this);
 #if DEBUG_LIGHT_STATES
                 Console.WriteLine();
 #endif
+            }
+
+            bool canCast = CanCastPantographLight();
+            if (lightStateChanged || allowPantographCast != canCast)
+            {
+                allowPantographCast = canCast;
                 UpdateActiveLightCone();
             }
 
@@ -303,7 +313,7 @@ namespace Orts.Viewer3D
 #if DEBUG_LIGHT_CONE
             foreach (var lightPrimitive in LightPrimitives)
                 if (lightPrimitive.Enabled || lightPrimitive.FadeOut)
-                    if (lightPrimitive is LightConePrimitive)
+                    if (lightPrimitive is LightConePrimitive debugCone && (allowPantographCast || !debugCone.IsPantographSpark))
                             frame.AddPrimitive(LightConeMaterial, lightPrimitive, RenderPrimitiveGroup.Lights, ref xnaDTileTranslation);
 #endif
 
@@ -312,7 +322,8 @@ namespace Orts.Viewer3D
             foreach (var primitive in LightPrimitives)
             {
                 var cone = primitive as LightConePrimitive;
-                if (cone == null || (!cone.Enabled && !cone.FadeOut) || cone.Fade.X <= 0)
+                if (cone == null || (!cone.Enabled && !cone.FadeOut) || cone.Fade.X <= 0 ||
+                    (cone.IsPantographSpark && !allowPantographCast))
                     continue;
                 Matrix lightMatrix;
                 if (!ShapeXNATranslations.TryGetValue(cone.Light.ShapeIndex, out lightMatrix))
@@ -398,6 +409,8 @@ namespace Orts.Viewer3D
                 LightConeColor = Vector4.Lerp(ActiveLightCone.Color1, ActiveLightCone.Color2, ActiveLightCone.Fade.Y);
             }
         }
+
+        bool CanCastPantographLight() => Car.Lights.IgnoredConditions[18] || PantographSpark.IsLightCastTime(Viewer.Simulator.ClockTime);
 
         [CallOnThread("Loader")]
         public void Mark()
@@ -1044,6 +1057,7 @@ namespace Orts.Viewer3D
     public class LightConePrimitive : LightPrimitive
     {
         const int CircleSegments = 16;
+        internal readonly bool IsPantographSpark;
 
         static VertexDeclaration VertexDeclaration;
         VertexBuffer VertexBuffer;
@@ -1053,6 +1067,8 @@ namespace Orts.Viewer3D
         public LightConePrimitive(LightViewer lightViewer, RenderProcess renderProcess, Light light)
             : base(light)
         {
+            IsPantographSpark = light.Conditions.Count > 0 &&
+                light.Conditions.All(condition => condition.PantoSpark == LightSwitchCondition.On);
             Debug.Assert(light.Type == LightType.Cone, "LightConePrimitive is only for LightType.Cone lights.");
 
             if (VertexDeclaration == null)

@@ -257,6 +257,7 @@ namespace Orts.Viewer3D
 
         public readonly LightConeShader LightConeShader;
         public readonly LightGlowShader LightGlowShader;
+        internal readonly PantographSparkMaterial PantographSparkMaterial;
         public readonly ParticleEmitterShader ParticleEmitterShader;
         public readonly PopupWindowShader PopupWindowShader;
         public readonly PrecipitationShader PrecipitationShader;
@@ -277,6 +278,7 @@ namespace Orts.Viewer3D
             // TODO: Move to Loader process.
             LightConeShader = new LightConeShader(viewer.RenderProcess.GraphicsDevice);
             LightGlowShader = new LightGlowShader(viewer.RenderProcess.GraphicsDevice);
+            PantographSparkMaterial = new PantographSparkMaterial(viewer, viewer.RenderProcess.GraphicsDevice);
             ParticleEmitterShader = new ParticleEmitterShader(viewer.RenderProcess.GraphicsDevice);
             PopupWindowShader = new PopupWindowShader(viewer, viewer.RenderProcess.GraphicsDevice);
             PrecipitationShader = new PrecipitationShader(viewer.RenderProcess.GraphicsDevice);
@@ -500,9 +502,10 @@ namespace Orts.Viewer3D
         readonly Vector4[] projectedColors = new Vector4[LightViewer.MaxProjectedLights];
         readonly List<LightViewer.ProjectedLight> projectedCandidates = new List<LightViewer.ProjectedLight>();
 
-        void UpdateProjectedLights()
+        void UpdateProjectedLights(RenderFrame frame)
         {
             projectedCandidates.Clear();
+            projectedCandidates.AddRange(frame.PantographSparkLights);
             var cameraPosition = Viewer.Camera.XnaLocation(Viewer.Camera.CameraWorldLocation);
             float daylight = MathHelper.Clamp((sunDirection.Y + 0.05f) / 0.2f, 0, 1);
             float intensityScale = MathHelper.Lerp(1, 0.5f, daylight);
@@ -574,7 +577,7 @@ namespace Orts.Viewer3D
             SceneryShader.SetSignalCastLights(count, signalCastPositions, signalCastDirections, signalCastColors);
         }
 
-        internal void UpdateShaders()
+        internal void UpdateShaders(RenderFrame frame)
         {
             if (Viewer.Settings.UseMSTSEnv == false)
                 sunDirection = Viewer.World.Sky.SolarDirection;
@@ -586,7 +589,7 @@ namespace Orts.Viewer3D
 
             if (SceneryShader.SupportsProjectedLights)
             {
-                UpdateProjectedLights();
+                UpdateProjectedLights(frame);
             }
             else
             {

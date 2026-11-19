@@ -282,6 +282,7 @@ namespace Orts.Viewer3D
         readonly RenderItemCollection[] RenderShadowForestItems;
         readonly RenderItemCollection[] RenderShadowTerrainItems;
         readonly RenderItemCollection RenderItemsSequence = new RenderItemCollection();
+        internal readonly List<LightViewer.ProjectedLight> PantographSparkLights = new List<LightViewer.ProjectedLight>();
 
         public bool IsScreenChanged { get; internal set; }
         ShadowMapMaterial ShadowMapMaterial;
@@ -357,6 +358,7 @@ namespace Orts.Viewer3D
 
         public void Clear()
         {
+            PantographSparkLights.Clear();
             // Attempt to clean up unused materials over time (max 1 per RenderPrimitiveSequence).
             for (var i = 0; i < RenderItems.Length; i++)
             {

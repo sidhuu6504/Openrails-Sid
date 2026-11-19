@@ -67,6 +67,7 @@ namespace Orts.Viewer3D.RollingStock
         AnimatedPart Pantograph2;
         AnimatedPart Pantograph3;
         AnimatedPart Pantograph4;
+        readonly PantographSpark pantographSpark;
         AnimatedPart LeftDoor;
         AnimatedPart RightDoor;
         AnimatedPart Mirrors;
@@ -447,6 +448,10 @@ namespace Orts.Viewer3D.RollingStock
             Pantograph2.SetState(MSTSWagon.Pantographs[2].CommandUp);
             if (MSTSWagon.Pantographs.List.Count > 2) Pantograph3.SetState(MSTSWagon.Pantographs[3].CommandUp);
             if (MSTSWagon.Pantographs.List.Count > 3) Pantograph4.SetState(MSTSWagon.Pantographs[4].CommandUp);
+            if (car is MSTSElectricLocomotive electric &&
+                (!Pantograph1.Empty() || !Pantograph2.Empty() || !Pantograph3.Empty() || !Pantograph4.Empty()))
+                pantographSpark = new PantographSpark(viewer, electric, TrainCarShape,
+                    Pantograph1, Pantograph2, Pantograph3, Pantograph4);
             LeftDoor.SetState(MSTSWagon.LeftDoor.State >= DoorState.Opening);
             RightDoor.SetState(MSTSWagon.RightDoor.State >= DoorState.Opening);
             Mirrors.SetState(MSTSWagon.MirrorOpen);
@@ -705,6 +710,7 @@ namespace Orts.Viewer3D.RollingStock
             Pantograph2.UpdateState(MSTSWagon.Pantographs[2].CommandUp, elapsedTime);
             if (MSTSWagon.Pantographs.List.Count > 2) Pantograph3.UpdateState(MSTSWagon.Pantographs[3].CommandUp, elapsedTime);
             if (MSTSWagon.Pantographs.List.Count > 3) Pantograph4.UpdateState(MSTSWagon.Pantographs[4].CommandUp, elapsedTime);
+            pantographSpark?.PrepareFrame(frame, elapsedTime);
             LeftDoor.UpdateState(MSTSWagon.LeftDoor.State >= DoorState.Opening, elapsedTime);
             RightDoor.UpdateState(MSTSWagon.RightDoor.State >= DoorState.Opening, elapsedTime);
             Mirrors.UpdateState(MSTSWagon.MirrorOpen, elapsedTime);
