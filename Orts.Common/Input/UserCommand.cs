@@ -281,5 +281,6 @@ namespace ORTS.Common.Input
         [GetString("Control Panto Spark")] ControlPantoSpark,
         [GetString("Control Torch Signal")] ControlTorchSignal,
         [GetString("Control Departure Signal")] ControlDepartureSignal,
+        [GetString("Display Speedometer")] DisplaySpeedometer,
     }
 }

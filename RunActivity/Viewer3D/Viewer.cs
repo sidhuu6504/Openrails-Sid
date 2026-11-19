@@ -973,7 +973,9 @@ namespace Orts.Viewer3D
                 PlayerLocomotiveViewer.HandleUserInput(elapsedTime);
 
             InfoDisplay.HandleUserInput(elapsedTime);
-            WindowManager.HandleUserInput(elapsedTime);
+            bool speedometerHasMouse = WindowManager.HandleUserInput(elapsedTime);
+            var mousePosition = new Point(UserInput.MouseX, UserInput.MouseY);
+            bool mouseOnSpeedometer = speedometerHasMouse || WindowManager.Speedometer.ContainsPointer(WindowManager.ScreenSize, mousePosition);
 
             // Check for game control keys
             if (MPManager.IsMultiPlayer() && UserInput.IsPressed(UserCommand.GameMultiPlayerTexting))
@@ -1008,6 +1010,7 @@ namespace Orts.Viewer3D
                 AutoSaveDueAt = RealTime + 60 * Simulator.Settings.AutoSaveInterval;
             }
             if (UserInput.IsPressed(UserCommand.DisplayHelpWindow)) if (UserInput.IsDown(UserCommand.DisplayNextWindowTab)) HelpWindow.TabAction(); else HelpWindow.Visible = !HelpWindow.Visible;
+            if (UserInput.IsPressed(UserCommand.DisplaySpeedometer)) WindowManager.Speedometer.Visible = !WindowManager.Speedometer.Visible;
             if (UserInput.IsPressed(UserCommand.DisplayTrackMonitorWindow)) if (UserInput.IsDown(UserCommand.DisplayNextWindowTab)) TrackMonitorWindow.TabAction(); else TrackMonitorWindow.Visible = !TrackMonitorWindow.Visible;
             if (UserInput.IsPressed(UserCommand.DisplayTrainDrivingWindow)) if (UserInput.IsDown(UserCommand.DisplayNextWindowTab)) TrainDrivingWindow.TabAction(); else TrainDrivingWindow.Visible = !TrainDrivingWindow.Visible;
             if (UserInput.IsPressed(UserCommand.DisplayHUD)) if (UserInput.IsDown(UserCommand.DisplayNextWindowTab)) HUDWindow.TabAction(); else HUDWindow.Visible = !HUDWindow.Visible;
@@ -1437,7 +1440,7 @@ namespace Orts.Viewer3D
                 }
             }
 
-            if (!Simulator.Paused && UserInput.IsDown(UserCommand.GameSwitchWithMouse))
+            if (!mouseOnSpeedometer && !Simulator.Paused && UserInput.IsDown(UserCommand.GameSwitchWithMouse))
             {
                 ForceMouseVisible = true;
                 if (UserInput.IsMouseLeftButtonPressed)
@@ -1446,7 +1449,7 @@ namespace Orts.Viewer3D
                     UserInput.Handled();
                 }
             }
-            else if (!Simulator.Paused && UserInput.IsDown(UserCommand.GameUncoupleWithMouse))
+            else if (!mouseOnSpeedometer && !Simulator.Paused && UserInput.IsDown(UserCommand.GameUncoupleWithMouse))
             {
                 ForceMouseVisible = true;
                 if (UserInput.IsMouseLeftButtonPressed)
@@ -1460,7 +1463,7 @@ namespace Orts.Viewer3D
                 ForceMouseVisible = false;
             }
 
-            if (UserInput.IsMouseLeftButtonPressed || RenderProcess.IsMouseVisible)
+            if (!mouseOnSpeedometer && (UserInput.IsMouseLeftButtonPressed || RenderProcess.IsMouseVisible))
             {
                 var locoViewer = PlayerLocomotiveViewer as MSTSLocomotiveViewer;
 
@@ -1531,7 +1534,8 @@ namespace Orts.Viewer3D
             OldMousePickedControl = MousePickedControl;
             MousePickedControl = null;
 
-            MouseChangingControl?.HandleUserInput();
+            if (!speedometerHasMouse)
+                MouseChangingControl?.HandleUserInput();
             if (UserInput.IsMouseLeftButtonReleased)
                 MouseChangingControl = null;
 
@@ -1539,8 +1543,7 @@ namespace Orts.Viewer3D
                 MouseVisibleTillRealTime = RealTime + 1;
 
             // keep mouse pointer visible when mouse pointer is within a window (for instance the F1 help window)
-            Point mousePosition = new Point(UserInput.MouseX, UserInput.MouseY);
-            bool inWindow = WindowManager.VisibleWindows.LastOrDefault(w => w.Interactive && w.Location.Contains(mousePosition)) != null;
+            bool inWindow = mouseOnSpeedometer || WindowManager.VisibleWindows.Any(w => w.Interactive && w.Location.Contains(mousePosition));
 
             RenderProcess.IsMouseVisible = ForceMouseVisible || RealTime < MouseVisibleTillRealTime || !Game.IsActive || inWindow;
 
@@ -1678,6 +1681,7 @@ namespace Orts.Viewer3D
         internal void Terminate()
         {
             InfoDisplay.Terminate();
+            WindowManager.Speedometer.Dispose();
         }
 
         private int trainCount;

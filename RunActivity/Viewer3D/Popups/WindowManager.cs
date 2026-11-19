@@ -59,6 +59,7 @@ namespace Orts.Viewer3D.Popups
 
         public readonly WindowTextFont TextFontSmall;
         public readonly WindowTextFont TextFontSmallOutlined;
+        internal readonly SpeedometerOverlay Speedometer;
 
         public Label3DMaterial Label3DMaterial { get; private set; }
 
@@ -88,6 +89,7 @@ namespace Orts.Viewer3D.Popups
             TextFontMonoSpacedOutlined = TextManager.GetScaled("Consolas", 10, System.Drawing.FontStyle.Regular, 1);
             TextFontSmall = TextManager.GetScaled("Arial", 8, System.Drawing.FontStyle.Regular);
             TextFontSmallOutlined = TextManager.GetScaled("Arial", 8, System.Drawing.FontStyle.Regular, 1);
+            Speedometer = new SpeedometerOverlay(this);
 
             SpriteBatch = new SpriteBatch(Viewer.GraphicsDevice);
 
@@ -228,6 +230,7 @@ namespace Orts.Viewer3D.Popups
             foreach (var window in VisibleWindows)
                 window.PrepareFrame(frame, elapsedTime, updateFull);
 
+            Speedometer.PrepareFrame(elapsedTime, ScreenSize);
             frame.AddPrimitive(WindowManagerMaterial, this, RenderPrimitiveGroup.Overlay, ref Identity);
         }
 
@@ -235,8 +238,10 @@ namespace Orts.Viewer3D.Popups
         public override void Draw(GraphicsDevice graphicsDevice)
 		{
 			// Nothing visible? Nothing more to do!
-			if (!VisibleWindows.Any())
+			if (!Speedometer.HasFrame && !VisibleWindows.Any())
 				return;
+
+            Speedometer.Draw(SpriteBatch);
 
 			// Construct a view where (0, 0) is the top-left and (width, height) is
 			// bottom-right, so that popups can act more like normal window things.
@@ -309,19 +314,22 @@ namespace Orts.Viewer3D.Popups
 
 		double LastUpdateRealTime;
 		[CallOnThread("Updater")]
-        public void HandleUserInput(ElapsedTime elapsedTime)
+        public bool HandleUserInput(ElapsedTime elapsedTime)
         {
+            var mousePosition = new Point(UserInput.MouseX, UserInput.MouseY);
 			if (UserInput.IsMouseLeftButtonPressed)
 			{
-				mouseDownPosition = new Point(UserInput.MouseX, UserInput.MouseY);
+				mouseDownPosition = mousePosition;
                 mouseActiveWindow = VisibleWindows.LastOrDefault(w => w.Interactive && w.Location.Contains(mouseDownPosition));
                 if ((mouseActiveWindow != null) && (mouseActiveWindow != WindowsZOrder.Last()))
                     BringWindowToTop(mouseActiveWindow);
 			}
 
+            if (Speedometer.HandlePointer(ScreenSize, mousePosition, mouseActiveWindow == null))
+                return true;
+
             if (UserInput.IsMouseWheelChanged)
             {
-                Point mousePosition = new Point(UserInput.MouseX, UserInput.MouseY);
                 mouseActiveWindow = VisibleWindows.LastOrDefault(w => w.Interactive && w.Location.Contains(mousePosition));
                 if (mouseActiveWindow != null)
                     mouseActiveWindow.HandleUserInput();
@@ -346,6 +354,7 @@ namespace Orts.Viewer3D.Popups
 				if (UserInput.IsMouseLeftButtonReleased)
 					mouseActiveWindow = null;
             }
+            return false;
 		}
 
         public void BringWindowToTop(Window mouseActiveWindow)
