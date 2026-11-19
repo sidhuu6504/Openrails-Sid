@@ -78,6 +78,12 @@ namespace Orts.Viewer3D
         readonly EffectParameter signalCastLightPositions;
         readonly EffectParameter signalCastLightDirections;
         readonly EffectParameter signalCastLightColors;
+        readonly EffectParameter signalCastReceiver;
+        internal void SetSignalCastReceiver(ShapeFlags flags)
+        {
+            signalCastReceiver?.SetValue((flags & ShapeFlags.SignalHousing) != 0 ? 1 :
+                (flags & ShapeFlags.PassengerCoach) != 0 ? 2 : 0);
+        }
         public bool SupportsSignalCastLights { get { return signalCastLightCount != null; } }
 
         public void SetSignalCastLights(int count, Vector4[] positions, Vector4[] directions, Vector4[] colors)
@@ -260,8 +266,10 @@ namespace Orts.Viewer3D
             signalCastLightPositions = Parameters["SignalCastLightPositions"];
             signalCastLightDirections = Parameters["SignalCastLightDirections"];
             signalCastLightColors = Parameters["SignalCastLightColors"];
+            signalCastReceiver = Parameters["SignalCastReceiver"];
             if (graphicsDevice.GraphicsProfile == GraphicsProfile.HiDef &&
-                (signalCastLightCount == null || signalCastLightPositions == null || signalCastLightDirections == null || signalCastLightColors == null))
+                (signalCastLightCount == null || signalCastLightPositions == null || signalCastLightDirections == null ||
+                 signalCastLightColors == null || signalCastReceiver == null))
                 throw new InvalidDataException("Recompile and install SceneryShader128.mgfx with directional signal cast lighting.");
             headlightPosition = Parameters["HeadlightPosition"];
             headlightDirection = Parameters["HeadlightDirection"];

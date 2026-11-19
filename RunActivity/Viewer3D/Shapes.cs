@@ -227,6 +227,8 @@ namespace Orts.Viewer3D
         AutoZBias = 2,
         // Shape is an interior and must be rendered in a separate group.
         Interior = 4,
+        SignalHousing = 8,
+        PassengerCoach = 16,
         // NOTE: Use powers of 2 for values!
     }
 

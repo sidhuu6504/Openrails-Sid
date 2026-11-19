@@ -48,6 +48,7 @@ float4   HeadlightColor;        // rgba = color
 // Signal illumination has its own budget and controls; the 128 loco slots are unchanged.
 #define MAX_SIGNAL_CAST_LIGHTS 32
 int SignalCastLightCount;
+int SignalCastReceiver; // 0 scenery, 1 signal housing, 2 passenger coach
 float4 SignalCastLightPositions[MAX_SIGNAL_CAST_LIGHTS]; // xyz position, w reciprocal range
 float4 SignalCastLightDirections[MAX_SIGNAL_CAST_LIGHTS]; // xyz horizontal lens forward (+local Z)
 float4 SignalCastLightColors[MAX_SIGNAL_CAST_LIGHTS]; // rgb aspect, a intensity * fade
@@ -494,6 +495,11 @@ float3 CalculatePBRLight(float3 L, float3 V, float3 N, float3 albedo, float roug
 // Forward/downward lamp beam. Analytic hood cutoff, not mesh shadow-map occlusion.
 void _PSApplySignalCastLights(inout float3 Color, in float3 OriginalColor, in VERTEX_OUTPUT In)
 {
+    bool isHousing = SignalCastReceiver == 1;
+    bool isNight = LightVector_ZFar.y < 0.0f;
+    if (!isHousing && !isNight)
+        return;
+
     float3 worldPosition = In.RelPosition.xyz + ViewerPos;
     float3 N = normalize(In.Normal_Light.xyz);
     [loop]
@@ -501,10 +507,11 @@ void _PSApplySignalCastLights(inout float3 Color, in float3 OriginalColor, in VE
     {
         float3 delta = SignalCastLightPositions[i].xyz - worldPosition;
         float distanceSquared = dot(delta, delta);
-        float ratio = sqrt(distanceSquared) * SignalCastLightPositions[i].w;
+        float distance = sqrt(distanceSquared);
+        float ratio = distance * SignalCastLightPositions[i].w;
         if (ratio < 1.0f)
         {
-            float3 L = delta / max(sqrt(distanceSquared), 0.001f);
+            float3 L = delta / max(distance, 0.001f);
             float3 ray = -L; // lens to receiving surface
             float3 forward = SignalCastLightDirections[i].xyz;
             // Every signal contribution stays in front of the lens plane.
@@ -513,11 +520,15 @@ void _PSApplySignalCastLights(inout float3 Color, in float3 OriginalColor, in VE
                 continue;
 
             float diffuse = saturate(dot(N, L));
-            float edge = saturate(1.0f - ratio * ratio);
 
-            // Distant spill: forward/down only, with independently reduced ground strength.
+            float3 signalRGB = SignalCastLightColors[i].rgb;
+            float maximumChannel = max(signalRGB.r, max(signalRGB.g, signalRGB.b));
+            float minimumChannel = min(signalRGB.r, min(signalRGB.g, signalRGB.b));
+            bool isWhite = minimumChannel > maximumChannel * 0.50f;
+
+            // Keep the existing coloured spill at night. White spill only reaches coach bodies.
             float beam = 0.0f;
-            if (delta.y >= 0.0f)
+            if (isNight && delta.y >= 0.0f && (!isWhite || SignalCastReceiver == 2))
             {
                 float3 beamAxis = forward * 0.9063078f + float3(0.0f, -0.4226183f, 0.0f);
                 float angular = smoothstep(0.7660444f, 0.9063078f, dot(ray, beamAxis));
@@ -525,7 +536,12 @@ void _PSApplySignalCastLights(inout float3 Color, in float3 OriginalColor, in VE
                 // below the lamp use the weaker ground strength instead.
                 float groundWeight = saturate(N.y) * smoothstep(1.5f, 3.5f, delta.y);
                 float surfaceStrength = lerp(0.55f, 0.16f, groundWeight);
-                beam = angular * edge * edge * surfaceStrength / (1.0f + 0.12f * distanceSquared);
+
+                // Use the reference's 10 m range, 50% light alpha and 15% short-range gain for coloured spill.
+                float spillRatio = isWhite ? ratio : distance / 10.0f;
+                float spillEdge = saturate(1.0f - spillRatio * spillRatio);
+                float spillGain = isWhite ? 1.0f : 0.5f * 0.15f;
+                beam = angular * spillEdge * spillEdge * surfaceStrength * spillGain / (1.0f + 0.12f * distanceSquared);
             }
 
             // Local hood fill is independent of the down beam. This is the only term allowed
@@ -534,15 +550,11 @@ void _PSApplySignalCastLights(inout float3 Color, in float3 OriginalColor, in VE
             float lateralSquared = max(0.0f, distanceSquared - forwardDistance * forwardDistance - delta.y * delta.y);
             float hoodMetric = forwardDistance * forwardDistance / (0.65f * 0.65f)
                 + (lateralSquared + delta.y * delta.y) / (0.32f * 0.32f);
-            float hood = 0.50f * (1.0f - smoothstep(0.15f, 1.0f, hoodMetric));
+            float hood = isHousing ? 0.50f * (1.0f - smoothstep(0.15f, 1.0f, hoodMetric)) : 0.0f;
             // Do not double the brightness where local hood fill meets the main beam.
             float illumination = max(beam, hood);
-            // White/shunt lamps often occur in pairs at low height: their overlapping
-            // spill needs a separate gain. Require all RGB channels to preserve coloured aspects.
-            float3 signalRGB = SignalCastLightColors[i].rgb;
-            float maximumChannel = max(signalRGB.r, max(signalRGB.g, signalRGB.b));
-            float minimumChannel = min(signalRGB.r, min(signalRGB.g, signalRGB.b));
-            float whiteSignalGain = minimumChannel > maximumChannel * 0.50f ? 0.08f : 1.0f;
+            // Keep the original white-lamp gain on both the housing and the spill.
+            float whiteSignalGain = isWhite ? 0.08f : 1.0f;
             Color += OriginalColor * signalRGB * SignalCastLightColors[i].a
                 * illumination * diffuse * whiteSignalGain;
         }

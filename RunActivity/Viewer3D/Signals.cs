@@ -212,7 +212,7 @@ namespace Orts.Viewer3D
                 Lights = castLights.ToArray()
             };
 
-            SharedShape.PrepareFrame(frame, Location, XNAMatrices, SubObjVisible, Flags);
+            SharedShape.PrepareFrame(frame, Location, XNAMatrices, SubObjVisible, Flags | ShapeFlags.SignalHousing);
         }
 
         public override void Unload()
@@ -416,9 +416,6 @@ namespace Orts.Viewer3D
                     else
                         isDay = Viewer.World.MSTSSky.mstsskysolarDirection.Y > 0;
                     bool isPoorVisibility = Viewer.Simulator.Weather.VisibilityM < 200;
-                    if (!SignalTypeData.DayLight && isDay && !isPoorVisibility)
-                        continue;
-
                     var slp = SignalTypeData.Lights[i];
                     var xnaMatrix = Matrix.CreateTranslation(slp.Position);
 
@@ -444,6 +441,9 @@ namespace Orts.Viewer3D
                             Color = castColor
                         });
                     }
+
+                    if (!SignalTypeData.DayLight && isDay && !isPoorVisibility)
+                        continue;
 
                     void renderEffect(Material material)
                     {
