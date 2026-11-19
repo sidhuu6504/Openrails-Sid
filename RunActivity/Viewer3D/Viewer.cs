@@ -1683,6 +1683,7 @@ namespace Orts.Viewer3D
             InfoDisplay.Terminate();
             WindowManager.Speedometer.Dispose();
             MaterialManager.PantographSparkMaterial.Dispose();
+            MaterialManager.FogLightRenderer.Dispose();
         }
 
         private int trainCount;

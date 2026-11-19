@@ -184,8 +184,16 @@ namespace Orts.Viewer3D
                 if (UserInput.IsDown(UserCommand.DebugOvercastIncrease)) mstsskyovercastFactor = MathHelper.Clamp(mstsskyovercastFactor + elapsedTime.RealSeconds / 10, 0, 1);
                 if (UserInput.IsDown(UserCommand.DebugOvercastDecrease)) mstsskyovercastFactor = MathHelper.Clamp(mstsskyovercastFactor - elapsedTime.RealSeconds / 10, 0, 1);
                 // Fog ranges from 10m (can't see anything) to 100km (clear arctic conditions).
-                if (UserInput.IsDown(UserCommand.DebugFogIncrease)) mstsskyfogDistance = MathHelper.Clamp(mstsskyfogDistance - elapsedTime.RealSeconds * mstsskyfogDistance, 10, 100000);
-                if (UserInput.IsDown(UserCommand.DebugFogDecrease)) mstsskyfogDistance = MathHelper.Clamp(mstsskyfogDistance + elapsedTime.RealSeconds * mstsskyfogDistance, 10, 100000);
+                if (UserInput.IsDown(UserCommand.DebugFogIncrease))
+                {
+                    mstsskyfogDistance = MSTSSkyViewer.World.WeatherControl.BeginManualFogAdjustment(mstsskyfogDistance);
+                    mstsskyfogDistance = MathHelper.Clamp(mstsskyfogDistance - elapsedTime.RealSeconds * mstsskyfogDistance, 10, 100000);
+                }
+                if (UserInput.IsDown(UserCommand.DebugFogDecrease))
+                {
+                    mstsskyfogDistance = MSTSSkyViewer.World.WeatherControl.BeginManualFogAdjustment(mstsskyfogDistance);
+                    mstsskyfogDistance = MathHelper.Clamp(mstsskyfogDistance + elapsedTime.RealSeconds * mstsskyfogDistance, 10, 100000);
+                }
             }
             // Don't let clock shift if multiplayer.
             if (!MPManager.IsMultiPlayer())
@@ -569,14 +577,6 @@ namespace Orts.Viewer3D
         }
         public override void Render(GraphicsDevice graphicsDevice, IEnumerable<RenderItem> renderItems, ref Matrix XNAViewMatrix, ref Matrix XNAProjectionMatrix)
         {
-            // Adjust Fog color for day-night conditions and overcast
-            FogDay2Night(
-                Viewer.World.MSTSSky.mstsskysolarDirection.Y,
-                Viewer.World.MSTSSky.mstsskyovercastFactor);
-
-
-            //if (Viewer.Settings.DistantMountains) SharedMaterialManager.FogCoeff *= (3 * (5 - Viewer.Settings.DistantMountainsFogValue) + 0.5f);
-
             if (Viewer.World.MSTSSky.mstsskylatitude > 0) // TODO: Use a dirty flag to determine if it is necessary to set the texture again
                 MSTSSkyShader.StarMapTexture = MSTSSkyStarTexture;
             MSTSSkyShader.Random = Viewer.World.MSTSSky.mstsskymoonPhase; // Keep setting this before LightVector for the preshader to work correctly
@@ -584,7 +584,6 @@ namespace Orts.Viewer3D
             MSTSSkyShader.Time = (float)Viewer.Simulator.ClockTime / 100000;
             MSTSSkyShader.MoonScale = MSTSSkyConstants.skyRadius / 20;
             MSTSSkyShader.Overcast = Viewer.World.MSTSSky.mstsskyovercastFactor;
-            MSTSSkyShader.SetFog(Viewer.World.MSTSSky.mstsskyfogDistance, ref SharedMaterialManager.FogColor);
             MSTSSkyShader.CloudScalePosition = Viewer.World.WeatherControl.CloudScalePosition;
 
             for (var i = 0; i < 5; i++)
@@ -666,13 +665,6 @@ namespace Orts.Viewer3D
             return false;
         }
 
-        const float nightStart = 0.15f; // The sun's Y value where it begins to get dark
-        const float nightFinish = -0.05f; // The Y value where darkest fog color is reached and held steady
-
-        // These should be user defined in the Environment files (future)
-        static Vector3 startColor = new Vector3(0.647f, 0.651f, 0.655f); // Original daytime fog color - must be preserved!
-        static Vector3 finishColor = new Vector3(0.05f, 0.05f, 0.05f); //Darkest nighttime fog color
-
         public override void Mark()
         {
             Viewer.TextureManager.Mark(MSTSDayTexture);
@@ -681,33 +673,6 @@ namespace Orts.Viewer3D
             Viewer.TextureManager.Mark(MSTSSkyMoonMask);
             Viewer.TextureManager.Mark(MSTSSkyCloudTexture[0]);
             base.Mark();
-        }
-
-        /// <summary>
-        /// This function darkens the fog color as night begins to fall
-        /// as well as with increasing overcast.
-        /// </summary>
-        /// <param name="sunHeight">The Y value of the sunlight vector</param>
-        /// <param name="overcast">The amount of overcast</param>
-        static void FogDay2Night(float sunHeight, float overcast)
-        {
-            Vector3 floatColor;
-
-            if (sunHeight > nightStart)
-                floatColor = startColor;
-            else if (sunHeight < nightFinish)
-                floatColor = finishColor;
-            else
-            {
-                var amount = (sunHeight - nightFinish) / (nightStart - nightFinish);
-                floatColor = Vector3.Lerp(finishColor, startColor, amount);
-            }
-
-            // Adjust fog color for overcast
-            floatColor *= (1 - 0.5f * overcast);
-            SharedMaterialManager.FogColor.R = (byte)(floatColor.X * 255);
-            SharedMaterialManager.FogColor.G = (byte)(floatColor.Y * 255);
-            SharedMaterialManager.FogColor.B = (byte)(floatColor.Z * 255);
         }
     }
     #endregion

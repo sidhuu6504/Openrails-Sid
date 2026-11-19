@@ -258,6 +258,7 @@ namespace Orts.Viewer3D
         public readonly LightConeShader LightConeShader;
         public readonly LightGlowShader LightGlowShader;
         internal readonly PantographSparkMaterial PantographSparkMaterial;
+        internal readonly FogLightRenderer FogLightRenderer;
         public readonly ParticleEmitterShader ParticleEmitterShader;
         public readonly PopupWindowShader PopupWindowShader;
         public readonly PrecipitationShader PrecipitationShader;
@@ -279,6 +280,7 @@ namespace Orts.Viewer3D
             LightConeShader = new LightConeShader(viewer.RenderProcess.GraphicsDevice);
             LightGlowShader = new LightGlowShader(viewer.RenderProcess.GraphicsDevice);
             PantographSparkMaterial = new PantographSparkMaterial(viewer, viewer.RenderProcess.GraphicsDevice);
+            FogLightRenderer = new FogLightRenderer(viewer.RenderProcess.GraphicsDevice);
             ParticleEmitterShader = new ParticleEmitterShader(viewer.RenderProcess.GraphicsDevice);
             PopupWindowShader = new PopupWindowShader(viewer, viewer.RenderProcess.GraphicsDevice);
             PrecipitationShader = new PrecipitationShader(viewer.RenderProcess.GraphicsDevice);
@@ -489,7 +491,19 @@ namespace Orts.Viewer3D
             return Viewer.Catalog.GetPluralStringFmt("{0:F0} material", "{0:F0} materials", Materials.Keys.Count);
         }
 
-        public static Color FogColor = new Color(110, 110, 110, 255);
+        static readonly Vector3 DayFogColor = new Vector3(0.647f, 0.651f, 0.655f);
+        static readonly Vector3 NightFogColor = new Vector3(0.05f);
+        static readonly Vector3 DenseNightFogTint = new Vector3(0.15f, 0.157f, 0.17f);
+
+        internal static Color GetFogColor(float daylight, float overcast, float visibilityM)
+        {
+            float night = 1f - daylight;
+            float cloudDimming = 1f - 0.5f * overcast;
+            float haze = FogWeather.DensityAtVisibility(visibilityM) * night * night;
+            var color = Vector3.Lerp(NightFogColor, DayFogColor, daylight) * cloudDimming +
+                DenseNightFogTint * (haze * (1f - 0.15f * overcast));
+            return new Color((int)(color.X * 255), (int)(color.Y * 255), (int)(color.Z * 255));
+        }
 
         internal Vector3 sunDirection;
         bool lastLightState;
@@ -541,7 +555,11 @@ namespace Orts.Viewer3D
             for (int i = 0; i < count; i++)
             {
                 var light = projectedCandidates[i];
-                projectedPositions[i] = new Vector4(light.Position, 1f / light.Distance);
+                // The sign identifies headlights whose cast travels through the fog.
+                float reciprocalRange = 1f / light.Distance;
+                if (light.IsHeadlight && SceneryShader.SupportsHeadlightFog)
+                    reciprocalRange = -reciprocalRange;
+                projectedPositions[i] = new Vector4(light.Position, reciprocalRange);
                 projectedDirections[i] = new Vector4(light.Direction, 0.5f * (1 - light.MinDotProduct));
                 projectedColors[i] = light.Color;
             }
@@ -579,12 +597,12 @@ namespace Orts.Viewer3D
 
         internal void UpdateShaders(RenderFrame frame)
         {
-            if (Viewer.Settings.UseMSTSEnv == false)
-                sunDirection = Viewer.World.Sky.SolarDirection;
-            else
-                sunDirection = Viewer.World.MSTSSky.mstsskysolarDirection;
+            bool mstsEnvironment = Viewer.Settings.UseMSTSEnv;
+            sunDirection = mstsEnvironment ? Viewer.World.MSTSSky.mstsskysolarDirection : Viewer.World.Sky.SolarDirection;
 
             SceneryShader.SetLightVector_ZFar(sunDirection, Viewer.Settings.ViewingDistance);
+            float visibility = frame.FogVisibilityM;
+            SceneryShader.SetHeadlightFog(visibility);
             UpdateSignalCastLights();
 
             if (SceneryShader.SupportsProjectedLights)
@@ -647,21 +665,17 @@ namespace Orts.Viewer3D
                     SceneryShader.SetHeadlightOff();
                 }
             }
-            // End headlight illumination
-            if (Viewer.Settings.UseMSTSEnv == false)
-            {
-                SceneryShader.Overcast = Viewer.Simulator.Weather.CloudCoverFactor;
-                SceneryShader.SetFog(Viewer.Simulator.Weather.VisibilityM, ref SharedMaterialManager.FogColor);
-                ParticleEmitterShader.SetFog(Viewer.Simulator.Weather.VisibilityM, ref SharedMaterialManager.FogColor);
-                SceneryShader.ViewerPos = Viewer.Camera.XnaLocation(Viewer.Camera.CameraWorldLocation);
-            }
-            else
-            {
-                SceneryShader.Overcast = Viewer.World.MSTSSky.mstsskyovercastFactor;
-                SceneryShader.SetFog(Viewer.World.MSTSSky.mstsskyfogDistance, ref SharedMaterialManager.FogColor);
-                ParticleEmitterShader.SetFog(Viewer.Simulator.Weather.VisibilityM, ref SharedMaterialManager.FogColor);
-                SceneryShader.ViewerPos = Viewer.Camera.XnaLocation(Viewer.Camera.CameraWorldLocation);
-            }
+
+            float daylight = MathHelper.Clamp((sunDirection.Y + 0.05f) / 0.20f, 0f, 1f);
+            float overcast = mstsEnvironment ? Viewer.World.MSTSSky.mstsskyovercastFactor : Viewer.Simulator.Weather.CloudCoverFactor;
+            var fogColor = GetFogColor(daylight, overcast, visibility);
+            // Even at maximum night fog, leave some contrast in the first few metres.
+            float sceneFogDepth = MathHelper.Lerp(visibility, MathF.Max(visibility, 28f), 1f - daylight);
+            SceneryShader.Overcast = overcast;
+            SceneryShader.SetFog(sceneFogDepth, ref fogColor);
+            ParticleEmitterShader.SetFog(sceneFogDepth, ref fogColor);
+            SkyShader.SetFog(visibility, ref fogColor, 1f - daylight);
+            SceneryShader.ViewerPos = Viewer.Camera.XnaLocation(Viewer.Camera.CameraWorldLocation);
         }
     }
 

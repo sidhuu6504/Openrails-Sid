@@ -40,6 +40,7 @@ float4   Fog;  // rgb = color of fog; a = reciprocal of distance from camera, ev
 			   // normal color; FogDepth = FogStart, i.e. FogEnd = 2 * FogStart.
 float4   LightVector_ZFar;  // xyz = direction vector to sun (world), w = z-far distance
 float4   HeadlightPosition;     // xyz = position; w = lighting fading.
+float    HeadlightFogExtinction; // base-2 attenuation per metre
 float4   HeadlightDirection;    // xyz = normalized direction (length = distance to light); w = 0.5 * (1 - min dot product).
 float    HeadlightRcpDistance;  // reciprocal length = reciprocal distance to light
 float4   HeadlightColor;        // rgba = color
@@ -53,7 +54,7 @@ float4 SignalCastLightPositions[MAX_SIGNAL_CAST_LIGHTS]; // xyz position, w reci
 float4 SignalCastLightDirections[MAX_SIGNAL_CAST_LIGHTS]; // xyz horizontal lens forward (+local Z)
 float4 SignalCastLightColors[MAX_SIGNAL_CAST_LIGHTS]; // rgb aspect, a intensity * fade
 int ProjectedLightCount;
-float4 ProjectedLightPositions[MAX_PROJECTED_LIGHTS]; // xyz position, w reciprocal range
+float4 ProjectedLightPositions[MAX_PROJECTED_LIGHTS]; // xyz position, w reciprocal range (negative for headlights)
 float4 ProjectedLightDirections[MAX_PROJECTED_LIGHTS]; // xyz direction, w cone softness
 float4 ProjectedLightColors[MAX_PROJECTED_LIGHTS]; // rgb color, a fade and daylight intensity
 float2   Overcast;      // Lower saturation & brightness when overcast. x = FullBrightness, y = HalfBrightness
@@ -575,7 +576,8 @@ void _PSApplyHeadlights(inout float3 Color, in float3 OriginalColor, in VERTEX_O
         {
             float3 lightToPixel = worldPosition - ProjectedLightPositions[i].xyz;
             float distanceToLight = length(lightToPixel);
-            float reciprocalRange = ProjectedLightPositions[i].w;
+            float signedRange = ProjectedLightPositions[i].w;
+            float reciprocalRange = abs(signedRange);
             float distanceRatio = distanceToLight * reciprocalRange;
             if (distanceRatio < 1.0f && reciprocalRange > 0)
             {
@@ -586,6 +588,8 @@ void _PSApplyHeadlights(inout float3 Color, in float3 OriginalColor, in VERTEX_O
                 {
                     float falloff = saturate((coneDot - minDot) / max(1.0f - minDot, 0.0001f))
                         * saturate(1.0f - distanceRatio * distanceRatio);
+                    if (signedRange < 0)
+                        falloff *= exp2(-HeadlightFogExtinction * distanceToLight);
                     float scale = reciprocalRange < 0.02f ? intensity : intensity * 0.15f;
                     float3 lightColor = ProjectedLightColors[i].rgb * (ProjectedLightColors[i].a * falloff) * scale;
                     Color += CalculatePBRLight(normalize(-ray + N * 0.20f), V, N, OriginalColor,
@@ -601,7 +605,8 @@ void _PSApplyHeadlights(inout float3 Color, in float3 OriginalColor, in VERTEX_O
 	float shading = step(0, coneDot);
 	shading *= step(0, dot(In.Normal_Light.xyz, -headlightToSurface));
 	shading *= saturate(HeadlightDirection.w / (1 - coneDot));
-	shading *= saturate(1 - length(In.LightDir_Fog.xyz) * HeadlightRcpDistance);
+	float distanceToLight = length(In.LightDir_Fog.xyz);
+	shading *= saturate(1 - distanceToLight * HeadlightRcpDistance) * exp2(-HeadlightFogExtinction * distanceToLight);
 	shading *= HeadlightPosition.w;
 	Color += OriginalColor * HeadlightColor.rgb * HeadlightColor.a * shading;
 }

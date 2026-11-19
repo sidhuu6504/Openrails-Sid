@@ -36,11 +36,78 @@ using Events = Orts.Common.Events;
 
 namespace Orts.Viewer3D
 {
+    internal static class FogWeather
+    {
+        const float ClearVisibilityM = 3500f;
+        const float DensestVisibilityM = 10f;
+        const float EveningDensity = 0.18f;
+        const float LateEveningDensity = 0.35f;
+        const float OvernightDensity = 0.60f;
+
+        internal static float DensityAtVisibility(float visibilityM)
+        {
+            if (!float.IsFinite(visibilityM) || visibilityM <= 0f || visibilityM >= ClearVisibilityM)
+                return 0f;
+
+            return MathHelper.Clamp(MathF.Log(ClearVisibilityM / visibilityM) /
+                MathF.Log(ClearVisibilityM / DensestVisibilityM), 0f, 1f);
+        }
+
+        internal static float ScheduledDensity(double clockTime)
+        {
+            double hours = (clockTime / 3600d) % 24d;
+            if (hours < 0d)
+                hours += 24d;
+
+            // Ease into and out of each plateau, including across midnight.
+            return hours switch
+            {
+                < 5.5d => OvernightDensity,
+                < 8.5d => MathHelper.SmoothStep(OvernightDensity, 0f, (float)((hours - 5.5d) / 3d)),
+                < 17.75d => 0f,
+                < 18d => MathHelper.SmoothStep(0f, EveningDensity, (float)((hours - 17.75d) * 4d)),
+                < 19.75d => EveningDensity,
+                < 20d => MathHelper.SmoothStep(EveningDensity, LateEveningDensity, (float)((hours - 19.75d) * 4d)),
+                < 22d => LateEveningDensity,
+                _ => MathHelper.SmoothStep(LateEveningDensity, OvernightDensity, (float)((hours - 22d) * 0.5d)),
+            };
+        }
+
+        internal static float WithSchedule(float visibilityM, double clockTime)
+        {
+            float density = ScheduledDensity(clockTime);
+            if (density <= 0f)
+                return visibilityM;
+
+            float scheduledVisibility = ClearVisibilityM / MathF.Pow(ClearVisibilityM / DensestVisibilityM, density);
+            if (visibilityM <= scheduledVisibility)
+                return visibilityM;
+
+            // Blend optical depth from the route's clear-weather baseline as the fog lifts or first forms.
+            float blend = MathHelper.SmoothStep(0f, 1f, density / 0.08f);
+            return 1f / MathHelper.Lerp(1f / visibilityM, 1f / scheduledVisibility, blend);
+        }
+    }
+
     // TODO: Probably everything in here, except sounds, should be in the simulator
     public class WeatherControl
     {
         public readonly Viewer Viewer;
         public readonly Weather Weather;
+        bool manualFogOverride;
+
+        internal float GetFogVisibility(float visibilityM, double clockTime)
+        {
+            float weatherVisibility = float.IsFinite(visibilityM) && visibilityM > 0f ? visibilityM : 10000f;
+            return manualFogOverride || MPManager.IsMultiPlayer() ? weatherVisibility : FogWeather.WithSchedule(weatherVisibility, clockTime);
+        }
+
+        internal float BeginManualFogAdjustment(float visibilityM)
+        {
+            float currentVisibility = GetFogVisibility(visibilityM, Viewer.Simulator.ClockTime);
+            manualFogOverride = true;
+            return currentVisibility;
+        }
 
         public readonly List<SoundSourceBase> ClearSound;
         public readonly List<SoundSourceBase> RainSound;
@@ -521,6 +588,8 @@ namespace Orts.Viewer3D
                 // Fog ranges from 10m (can't see anything) to 100km (clear arctic conditions).
                 if (UserInput.IsDown(UserCommand.DebugFogIncrease))
                 {
+                    if (!Viewer.Settings.UseMSTSEnv)
+                        Weather.VisibilityM = BeginManualFogAdjustment(Weather.VisibilityM);
                     Weather.VisibilityM = MathHelper.Clamp(Weather.VisibilityM - (elapsedTime.RealSeconds * Weather.VisibilityM), 10, 100000);
                     weatherChangeOn = false;
                     if (dynamicWeather != null)
@@ -531,6 +600,8 @@ namespace Orts.Viewer3D
 
                 if (UserInput.IsDown(UserCommand.DebugFogDecrease))
                 {
+                    if (!Viewer.Settings.UseMSTSEnv)
+                        Weather.VisibilityM = BeginManualFogAdjustment(Weather.VisibilityM);
                     Weather.VisibilityM = MathHelper.Clamp(Weather.VisibilityM + (elapsedTime.RealSeconds * Weather.VisibilityM), 10, 100000);
                     if (dynamicWeather != null)
                     {

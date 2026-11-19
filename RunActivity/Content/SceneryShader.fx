@@ -40,6 +40,7 @@ float4   Fog;  // rgb = color of fog; a = reciprocal of distance from camera, ev
 			   // normal color; FogDepth = FogStart, i.e. FogEnd = 2 * FogStart.
 float4   LightVector_ZFar;  // xyz = direction vector to sun (world), w = z-far distance
 float4   HeadlightPosition;     // xyz = position; w = lighting fading.
+float    HeadlightFogExtinction; // base-2 attenuation per metre
 float4   HeadlightDirection;    // xyz = normalized direction (length = distance to light); w = 0.5 * (1 - min dot product).
 float    HeadlightRcpDistance;  // reciprocal length = reciprocal distance to light
 float4   HeadlightColor;        // rgba = color
@@ -434,10 +435,10 @@ void _PSApplyHeadlights(inout float3 Color, in float3 OriginalColor, in VERTEX_O
 	float3 headlightToSurface = normalize(In.LightDir_Fog.xyz);
 	float coneDot = dot(headlightToSurface, HeadlightDirection.xyz);
 
-	float shading = step(0, coneDot);
-	shading *= step(0, dot(In.Normal_Light.xyz, -headlightToSurface));
+	float shading = step(0, min(coneDot, dot(In.Normal_Light.xyz, -headlightToSurface)));
 	shading *= saturate(HeadlightDirection.w / (1 - coneDot));
-	shading *= saturate(1 - length(In.LightDir_Fog.xyz) * HeadlightRcpDistance);
+	float distanceToLight = length(In.LightDir_Fog.xyz);
+	shading *= saturate(1 - distanceToLight * HeadlightRcpDistance) * exp2(-HeadlightFogExtinction * distanceToLight);
 	shading *= HeadlightPosition.w;
 	Color += OriginalColor * HeadlightColor.rgb * HeadlightColor.a * shading;
 }

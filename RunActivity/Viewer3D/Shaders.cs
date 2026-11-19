@@ -104,6 +104,7 @@ namespace Orts.Viewer3D
         readonly EffectParameter headlightDirection;
         readonly EffectParameter headlightRcpDistance;
         readonly EffectParameter headlightColor;
+        readonly EffectParameter headlightFogExtinction;
         readonly EffectParameter overcast;
         readonly EffectParameter viewerPos;
         readonly EffectParameter imageTextureIsNight;
@@ -200,6 +201,15 @@ namespace Orts.Viewer3D
             fog.SetValue(new Vector4(color.R / 255f, color.G / 255f, color.B / 255f, 1f / depth));
         }
 
+        internal bool SupportsHeadlightFog => headlightFogExtinction != null;
+
+        internal void SetHeadlightFog(float visibilityM)
+        {
+            float density = FogWeather.DensityAtVisibility(visibilityM);
+            // Base-2 extinction per metre. The receiving surface already fades over the return path.
+            headlightFogExtinction?.SetValue(0.202f * density * density);
+        }
+
         public void SetLightVector_ZFar(Vector3 sunDirection, int zFar)
         {
             _sunDirection = sunDirection;
@@ -275,6 +285,7 @@ namespace Orts.Viewer3D
             headlightDirection = Parameters["HeadlightDirection"];
             headlightRcpDistance = Parameters["HeadlightRcpDistance"];
             headlightColor = Parameters["HeadlightColor"];
+            headlightFogExtinction = Parameters["HeadlightFogExtinction"];
             overcast = Parameters["Overcast"];
             viewerPos = Parameters["ViewerPos"];
             imageTextureIsNight = Parameters["ImageTextureIsNight"];
@@ -375,10 +386,13 @@ namespace Orts.Viewer3D
             }
         }
 
-        public void SetFog(float depth, ref Color color)
+        public void SetFog(float depth, ref Color color, float night = 0f)
         {
             fogColor.SetValue(new Vector3(color.R / 255f, color.G / 255f, color.B / 255f));
-            fog.SetValue(new Vector4(5000f / depth, 0.015f * MathHelper.Clamp(depth / 5000f, 0, 1), MathHelper.Clamp(depth / 10000f, 0, 1), 0.05f * MathHelper.Clamp(depth / 10000f, 0, 1)));
+            float skyFog = 5000f / depth;
+            // Keep the horizon misty while allowing the sky above it to darken.
+            skyFog = MathHelper.Lerp(skyFog, MathF.Min(skyFog, 1.35f), night);
+            fog.SetValue(new Vector4(skyFog, 0.015f * MathHelper.Clamp(depth / 5000f, 0, 1), MathHelper.Clamp(depth / 10000f, 0, 1), 0.05f * MathHelper.Clamp(depth / 10000f, 0, 1)));
         }
 
         float _time;

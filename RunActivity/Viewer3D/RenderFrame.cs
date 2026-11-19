@@ -283,6 +283,11 @@ namespace Orts.Viewer3D
         readonly RenderItemCollection[] RenderShadowTerrainItems;
         readonly RenderItemCollection RenderItemsSequence = new RenderItemCollection();
         internal readonly List<LightViewer.ProjectedLight> PantographSparkLights = new List<LightViewer.ProjectedLight>();
+        readonly List<FogLight> fogLights = new List<FogLight>();
+        FogLightRenderer fogLightRenderer;
+        float fogLightDensity;
+        float fogLightDaylight;
+        internal bool HasFogLightScattering => fogLightDensity > 0f;
 
         public bool IsScreenChanged { get; internal set; }
         ShadowMapMaterial ShadowMapMaterial;
@@ -290,7 +295,7 @@ namespace Orts.Viewer3D
         Vector3 SolarDirection;
         double ClockTime;
         float OvercastFactor;
-        float FogDistance = 10000f;
+        internal float FogVisibilityM { get; private set; } = 10000f;
         float PrecipitationIntensity;
         Camera Camera;
         Vector3 CameraLocation;
@@ -359,6 +364,8 @@ namespace Orts.Viewer3D
         public void Clear()
         {
             PantographSparkLights.Clear();
+            fogLights.Clear();
+            fogLightDensity = 0f;
             // Attempt to clean up unused materials over time (max 1 per RenderPrimitiveSequence).
             for (var i = 0; i < RenderItems.Length; i++)
             {
@@ -414,11 +421,15 @@ namespace Orts.Viewer3D
                 SolarDirection = viewer.World.MSTSSky.mstsskysolarDirection;
 
             ClockTime = viewer.Simulator.ClockTime;
+            fogLightRenderer = viewer.MaterialManager.FogLightRenderer;
+            float visibility = viewer.Settings.UseMSTSEnv ? viewer.World.MSTSSky.mstsskyfogDistance :
+                viewer.Simulator.Weather?.VisibilityM ?? 0f;
+            FogVisibilityM = viewer.World.WeatherControl.GetFogVisibility(visibility, ClockTime);
+            fogLightDensity = FogWeather.DensityAtVisibility(FogVisibilityM);
+            fogLightDaylight = MathHelper.SmoothStep(0f, 1f, (SolarDirection.Y + 0.05f) / 0.20f);
             if (viewer.Simulator.Weather != null)
             {
                 OvercastFactor = ReadWeatherMember(viewer.Simulator.Weather, "OvercastFactor", "Overcast");
-                FogDistance = ReadWeatherMember(viewer.Simulator.Weather, "FogVisibilityDistance", "FogDistance", "Visibility");
-                if (FogDistance <= 0f) FogDistance = 10000f;
                 PrecipitationIntensity = ReadWeatherMember(viewer.Simulator.Weather, "PricipitationIntensityPPSPM2", "PrecipitationIntensityPPSPM2", "PrecipitationIntensity");
             }
 
@@ -435,6 +446,20 @@ namespace Orts.Viewer3D
             XNACameraLocation.Z *= -1;
             XNACameraView = Camera.XnaView;
             XNACameraProjection = Camera.XnaProjection;
+        }
+
+        internal void AddFogLight(FogLight light)
+        {
+            if (!HasFogLightScattering || light.Color.LengthSquared() <= 0.000001f)
+                return;
+
+            light = light.WithDaylight(fogLightDaylight);
+            float halfLength = light.Length * 0.5f;
+            var center = light.Position + light.Direction * halfLength;
+            float radius = MathF.Max(halfLength + light.StartRadius,
+                MathF.Sqrt(halfLength * halfLength + light.EndRadius * light.EndRadius));
+            if (Camera.CanSee(new Vector3(center.X, center.Y, -center.Z), radius, 380f))
+                fogLights.Add(light);
         }
 
         static bool LockShadows;
@@ -728,7 +753,7 @@ namespace Orts.Viewer3D
 
                 if (PostProcessor.IsReady)
                 {
-                    PostProcessor.Draw(RenderSurface, SolarDirection, XNACameraView, XNACameraProjection, ClockTime, OvercastFactor, FogDistance, PrecipitationIntensity);
+                    PostProcessor.Draw(RenderSurface, SolarDirection, XNACameraView, XNACameraProjection, ClockTime, OvercastFactor, FogVisibilityM, PrecipitationIntensity);
                 }
                 else
                 {
@@ -748,6 +773,9 @@ namespace Orts.Viewer3D
             renderItems.Clear();
             for (var i = 0; i < (int)RenderPrimitiveSequence.Sentinel; i++)
             {
+                if (i == (int)RenderPrimitiveSequence.Lights && HasFogLightScattering && fogLights.Count > 0)
+                    fogLightRenderer.Draw(fogLights, fogLightDensity, XNACameraView, XNACameraProjection,
+                        XNACameraLocation, Camera.NearPlane);
                 if (logging) Console.WriteLine("    {0} {{", (RenderPrimitiveSequence)i);
                 var sequence = RenderItems[i];
                 foreach (var sequenceMaterial in sequence)

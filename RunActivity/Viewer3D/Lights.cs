@@ -53,6 +53,7 @@ namespace Orts.Viewer3D
             public float Distance;
             public float MinDotProduct;
             public Vector4 Color;
+            public bool IsHeadlight;
         }
 
         public sealed class ProjectedLightFrame
@@ -77,6 +78,7 @@ namespace Orts.Viewer3D
         readonly TrainCarViewer CarViewer;
         readonly Material LightGlowMaterial;
         readonly Material LightConeMaterial;
+        readonly List<FogLight> fogBeams = new List<FogLight>();
 
         public int TrainHeadlight;
         public bool CarIsReversed;
@@ -300,15 +302,8 @@ namespace Orts.Viewer3D
 
             float objectRadius = 20; // Even more arbitrary.
             float objectViewingDistance = Viewer.Settings.ViewingDistance; // Arbitrary.
-            if (Viewer.Camera.CanSee(mstsLocation, objectRadius, objectViewingDistance))
-                foreach (var lightPrimitive in LightPrimitives)
-                    if ((lightPrimitive.Enabled || lightPrimitive.FadeOut) && lightPrimitive is LightGlowPrimitive)
-                    {
-                        if (ShapeXNATranslations.TryGetValue(lightPrimitive.Light.ShapeIndex, out Matrix lightMatrix))
-                            frame.AddPrimitive((lightPrimitive as LightGlowPrimitive).SpecificGlowMaterial, lightPrimitive, RenderPrimitiveGroup.Lights, ref lightMatrix);
-                        else
-                            frame.AddPrimitive((lightPrimitive as LightGlowPrimitive).SpecificGlowMaterial, lightPrimitive, RenderPrimitiveGroup.Lights, ref xnaDTileTranslation);
-                    }
+            bool drawGlows = Viewer.Camera.CanSee(mstsLocation, objectRadius, objectViewingDistance);
+            bool scatterGlows = frame.HasFogLightScattering && Viewer.Camera.InRange(mstsLocation, objectRadius, 450f);
 
 #if DEBUG_LIGHT_CONE
             foreach (var lightPrimitive in LightPrimitives)
@@ -319,6 +314,7 @@ namespace Orts.Viewer3D
 
             // Every enabled cone contributes independently, including fade-out and animated states.
             var projectedLights = new List<ProjectedLight>();
+            fogBeams.Clear();
             foreach (var primitive in LightPrimitives)
             {
                 var cone = primitive as LightConePrimitive;
@@ -338,13 +334,15 @@ namespace Orts.Viewer3D
                 direction.Normalize();
                 var color = Vector4.Lerp(cone.Color1, cone.Color2, cone.Fade.Y);
                 color.W *= MathHelper.Clamp(cone.Fade.X, 0, 1);
+                var fogColor = color;
                 var position = Vector3.Transform(Vector3.Lerp(cone.Position1, cone.Position2, cone.Fade.Y), lightMatrix);
                 float halfAngle = MathHelper.Lerp(cone.Angle1, cone.Angle2, cone.Fade.Y);
                 // Reference build: classify by the authored first-state radius.
                 bool isMarkerLight = cone.Light.States.Count > 0 && cone.Light.States[0].Radius < 20f;
+                bool isFlasher = cone.Light.Conditions.Any(c => c.FlasherLight != LightSwitchCondition.Ignore);
                 bool independentEndLight = cone.Light.Conditions.Any(c =>
-                    c.WhiteMarker != LightSwitchCondition.Ignore || c.RedMarker != LightSwitchCondition.Ignore ||
-                    c.FlasherLight != LightSwitchCondition.Ignore);
+                    c.WhiteMarker != LightSwitchCondition.Ignore || c.RedMarker != LightSwitchCondition.Ignore) || isFlasher;
+                bool headlight = !cone.IsPantographSpark && !independentEndLight && !isMarkerLight;
                 bool physicallyCoupledFront = Car.Train != null && Car.Train.Cars.Count > 1 &&
                     (Car.Flipped ? Car.Train.LastCar : Car.Train.FirstCar) != Car;
                 bool physicallyCoupledRear = Car.Train != null && Car.Train.Cars.Count > 1 &&
@@ -391,9 +389,49 @@ namespace Orts.Viewer3D
                     Distance = range,
                     MinDotProduct = (float)Math.Cos(halfAngle),
                     Color = color,
+                    IsHeadlight = headlight,
                 });
+
+                if (frame.HasFogLightScattering && fogColor.W > 0f)
+                {
+                    if (cone.IsPantographSpark)
+                        frame.AddFogLight(FogLight.Halo(position, 0.8f, color, 0.16f));
+                    else
+                    {
+                        // Use the resolved light state for fog distance, independent of the surface cast limits.
+                        float authoredRadius = 2f * MathHelper.Lerp(cone.Radius1, cone.Radius2, cone.Fade.Y);
+                        FogBeamKind kind = headlight ? FogBeamKind.Headlight : isFlasher ? FogBeamKind.Flasher : FogBeamKind.Marker;
+                        float fogLength = kind switch
+                        {
+                            FogBeamKind.Headlight when TrainHeadlight == 1 => MathF.Min(authoredRadius * 0.10f, 8f),
+                            FogBeamKind.Headlight => MathF.Min(authoredRadius * 0.08f, 12f),
+                            FogBeamKind.Flasher => MathF.Min(authoredRadius * 0.90f, 3f),
+                            _ => MathF.Min(authoredRadius * 0.40f, pointingIntoCoupledCar ? 1f : 4f),
+                        };
+                        if (headlight)
+                            fogColor.W = MathF.Min(fogColor.W, 0.45f * cone.Fade.X);
+                        float fogStrength = headlight ? 3.65f : isFlasher ? 0.72f : 1.55f;
+                        fogBeams.Add(FogLight.Beam(kind, position, direction, fogLength, halfAngle,
+                            headlight ? 0.22f : 0.08f, fogColor, fogStrength));
+                    }
+                }
             }
             ProjectedLights = new ProjectedLightFrame(Viewer.Camera.TileX, Viewer.Camera.TileZ, projectedLights.ToArray());
+
+            if (drawGlows || scatterGlows)
+                foreach (var lightPrimitive in LightPrimitives)
+                    if ((lightPrimitive.Enabled || lightPrimitive.FadeOut) && lightPrimitive is LightGlowPrimitive glow)
+                    {
+                        if (!ShapeXNATranslations.TryGetValue(glow.Light.ShapeIndex, out Matrix lightMatrix))
+                            lightMatrix = xnaDTileTranslation;
+                        if (drawGlows)
+                            frame.AddPrimitive(glow.SpecificGlowMaterial, glow, RenderPrimitiveGroup.Lights, ref lightMatrix);
+                        if (scatterGlows)
+                            glow.AddFogLight(frame, lightMatrix, Car is MSTSLocomotive, fogBeams);
+                    }
+
+            foreach (var beam in fogBeams)
+                frame.AddFogLight(beam);
 
             // Set the active light cone info for the material code.
             if (HasLightCone && ActiveLightCone != null)
@@ -428,12 +466,16 @@ namespace Orts.Viewer3D
         {
             position = lightState.Position;
             position.Z *= -1;
-            direction = Vector3.Transform(Vector3.Transform(-Vector3.UnitZ, Matrix.CreateRotationX(MathHelper.ToRadians(-lightState.Elevation.Y))), Matrix.CreateRotationY(MathHelper.ToRadians(-lightState.Azimuth.Y)));
+            direction = CalculateLightDirection(lightState);
             angle = MathHelper.ToRadians(lightState.Angle) / 2;
             radius = lightState.Radius / 2;
             distance = lightState.Radius * 6f;
             color = lightState.Color.ToVector4();
         }
+
+        internal static Vector3 CalculateLightDirection(LightState state) =>
+            Vector3.Transform(Vector3.Transform(-Vector3.UnitZ, Matrix.CreateRotationX(MathHelper.ToRadians(-state.Elevation.Y))),
+                Matrix.CreateRotationY(MathHelper.ToRadians(-state.Azimuth.Y)));
 
 #if DEBUG_LIGHT_STATES
         public const string PrimitiveStateLabel = "Index       Enabled     Type        Headlight   Unit        Penalty     Control     Service     Time        Weather     Coupling  ";
@@ -979,11 +1021,11 @@ namespace Orts.Viewer3D
                     // FIXME: Is conversion of "azimuth" to a normal right?
 
                     var position1 = state1.Position; position1.Z *= -1;
-                    var normal1 = Vector3.Transform(Vector3.Transform(-Vector3.UnitZ, Matrix.CreateRotationX(MathHelper.ToRadians(-state1.Elevation.Y))), Matrix.CreateRotationY(MathHelper.ToRadians(-state1.Azimuth.Y)));
+                    var normal1 = LightViewer.CalculateLightDirection(state1);
                     var color1 = state1.Color.ToVector4();
 
                     var position2 = state2.Position; position2.Z *= -1;
-                    var normal2 = Vector3.Transform(Vector3.Transform(-Vector3.UnitZ, Matrix.CreateRotationX(MathHelper.ToRadians(-state2.Elevation.Y))), Matrix.CreateRotationY(MathHelper.ToRadians(-state2.Azimuth.Y)));
+                    var normal2 = LightViewer.CalculateLightDirection(state2);
                     var color2 = state2.Color.ToVector4();
 
                     vertexData[6 * state + 0] = new LightGlowVertex(new Vector2(1, 1), position1, position2, normal1, normal2, color1, color2, state1.Radius, state2.Radius);
@@ -1006,6 +1048,79 @@ namespace Orts.Viewer3D
             }
 
             UpdateState(lightViewer);
+        }
+
+        internal void AddFogLight(RenderFrame frame, Matrix lightMatrix, bool isLocomotive,
+            List<FogLight> cones)
+        {
+            if (Fade.X <= 0f || Light.States.Count == 0)
+                return;
+
+            int stateCount = Light.States.Count;
+            int source = State;
+            int target = (State + 1) % StateCount;
+            if (source >= stateCount) source = StateCount - source;
+            if (target >= stateCount) target = StateCount - target;
+            var first = Light.States[source];
+            var second = Light.States[target];
+            var position = Vector3.Lerp(first.Position, second.Position, Fade.Y);
+            position.Z = -position.Z;
+            position = Vector3.Transform(position, lightMatrix);
+            var direction = Vector3.TransformNormal(Vector3.Lerp(LightViewer.CalculateLightDirection(first),
+                LightViewer.CalculateLightDirection(second), Fade.Y), lightMatrix);
+            if (direction.LengthSquared() < 0.000001f)
+                return;
+            direction.Normalize();
+
+            var color = Vector4.Lerp(first.Color.ToVector4(), second.Color.ToVector4(), Fade.Y);
+            color.W *= Fade.X;
+            if (color.W <= 0f)
+                return;
+            float radius = MathHelper.Lerp(first.Radius, second.Radius, Fade.Y);
+            // Glow sprites use the authored size across their whole quad.
+            float lensRadius = radius * 0.5f;
+            var rgb = new Vector3(color.X, color.Y, color.Z);
+            int matchingCone = -1;
+            float nearestDistanceSquared = 0.45f * 0.45f;
+            for (int i = 0; i < cones.Count; i++)
+            {
+                var cone = cones[i];
+                float distanceSquared = Vector3.DistanceSquared(cone.Position, position);
+                if (distanceSquared > nearestDistanceSquared || Vector3.Dot(cone.Direction, direction) < 0.96f)
+                    continue;
+
+                float similarity = Vector3.Dot(rgb, cone.Color);
+                if (similarity > 0f && similarity * similarity >= 0.81f * rgb.LengthSquared() * cone.Color.LengthSquared())
+                {
+                    matchingCone = i;
+                    nearestDistanceSquared = distanceSquared;
+                }
+            }
+            if (matchingCone >= 0)
+            {
+                // Include the offset when a pair of lens sprites shares one projected beam.
+                var cone = cones[matchingCone];
+                var offset = position - cone.Position;
+                float lateralOffset = (offset - cone.Direction * Vector3.Dot(offset, cone.Direction)).Length();
+                cones[matchingCone] = cone.WithLensRadius(lensRadius + lateralOffset);
+                return;
+            }
+
+            bool headlight = isLocomotive && radius >= 0.35f &&
+                MathF.Min(color.X, MathF.Min(color.Y, color.Z)) > 0.55f &&
+                Light.Conditions.Any(condition =>
+                    (condition.Headlight == LightHeadlightCondition.Dim || condition.Headlight == LightHeadlightCondition.Bright ||
+                    condition.Headlight == LightHeadlightCondition.DimBright) &&
+                    condition.WhiteMarker == LightSwitchCondition.Ignore && condition.RedMarker == LightSwitchCondition.Ignore &&
+                    condition.FlasherLight == LightSwitchCondition.Ignore);
+            bool flasher = Light.Conditions.Any(condition => condition.FlasherLight != LightSwitchCondition.Ignore);
+            FogBeamKind kind = headlight ? FogBeamKind.Headlight : flasher ? FogBeamKind.Flasher : FogBeamKind.Marker;
+            float length = headlight ? 8f : MathHelper.Clamp(radius * 8.5f, 0.8f, flasher ? 3f : 4f);
+            float halfAngle = MathHelper.ToRadians(MathHelper.Lerp(first.Angle, second.Angle, Fade.Y)) * 0.5f;
+            if (!(halfAngle > 0f && halfAngle < MathHelper.PiOver2))
+                halfAngle = headlight ? 0.10f : 0.32f;
+            frame.AddFogLight(FogLight.Beam(kind, position, direction, length, halfAngle, lensRadius,
+                color, headlight ? 2.2f : 0.40f));
         }
 
         public override void Draw(GraphicsDevice graphicsDevice)

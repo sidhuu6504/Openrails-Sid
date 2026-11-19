@@ -415,7 +415,7 @@ namespace Orts.Viewer3D
                         isDay = Viewer.World.Sky.SolarDirection.Y > 0;
                     else
                         isDay = Viewer.World.MSTSSky.mstsskysolarDirection.Y > 0;
-                    bool isPoorVisibility = Viewer.Simulator.Weather.VisibilityM < 200;
+                    bool isPoorVisibility = frame.FogVisibilityM < 200;
                     var slp = SignalTypeData.Lights[i];
                     var xnaMatrix = Matrix.CreateTranslation(slp.Position);
 
@@ -429,7 +429,8 @@ namespace Orts.Viewer3D
                     castColor.W *= state.GetIntensity();
                     // The existing signal vertex shader offsets +Z in front of the lens.
                     // Follow that same transformed axis, never camera or train direction.
-                    var forward = Vector3.TransformNormal(Vector3.UnitZ, xnaMatrix);
+                    var lensDirection = Vector3.TransformNormal(Vector3.UnitZ, xnaMatrix);
+                    var forward = lensDirection;
                     forward.Y = 0;
                     if (forward.LengthSquared() > 0.000001f)
                     {
@@ -445,12 +446,20 @@ namespace Orts.Viewer3D
                     if (!SignalTypeData.DayLight && isDay && !isPoorVisibility)
                         continue;
 
+                    if (frame.HasFogLightScattering && lensDirection.LengthSquared() > 0.000001f)
+                    {
+                        var lensPosition = Vector3.Transform(new Vector3(0, 0, 0.015f), xnaMatrix);
+                        lensDirection.Normalize();
+                        frame.AddFogLight(FogLight.Beam(FogBeamKind.Signal, lensPosition, lensDirection, 3.2f, 0.27f,
+                            slp.Radius, castColor, 0.65f));
+                    }
+
                     void renderEffect(Material material)
                     {
                         frame.AddPrimitive(material, slp, RenderPrimitiveGroup.Lights, ref xnaMatrix, ShapeFlags.None, state);
                     }
                     renderEffect(slp.Material);
-                    if (Viewer.Settings.SignalLightGlow)
+                    if (Viewer.Settings.SignalLightGlow && !frame.HasFogLightScattering)
                         renderEffect(SignalTypeData.GlowMaterial);
                 }
 
@@ -732,6 +741,7 @@ namespace Orts.Viewer3D
 
     public class SignalLightPrimitive : RenderPrimitive
     {
+        internal readonly float Radius;
         internal readonly Vector3 Position;
         internal readonly Vector4 CastColor;
         internal readonly float GlowIntensityDay;
@@ -742,6 +752,7 @@ namespace Orts.Viewer3D
         public SignalLightPrimitive(Viewer viewer, Vector3 position, float radius, Color color, float glowDay, float glowNight, float u0, float v0, float u1, float v1, Material material)
         {
             Position = position;
+            Radius = radius;
             CastColor = color.ToVector4();
             GlowIntensityDay = glowDay;
             GlowIntensityNight = glowNight;

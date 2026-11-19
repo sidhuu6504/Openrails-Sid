@@ -96,6 +96,9 @@ namespace Orts.Viewer3D
             float fade = MathHelper.Clamp((float)(pulse.EndTime - now) / 0.045f, 0f, 1f);
             float speedGain = MathHelper.Lerp(0.62f, 1f, speedFactor);
             var mstsPosition = new Vector3(sparkPosition.X, sparkPosition.Y, -sparkPosition.Z);
+            if (frame.HasFogLightScattering)
+                frame.AddFogLight(FogLight.Halo(sparkPosition, 0.72f,
+                    new Vector4(0.64f, 0.87f, 1f, pulse.LightIntensity * fade * speedGain), 0.14f));
             // Nearby geometry can be lit even when the collector itself is outside the view.
             if (castLight)
             {
