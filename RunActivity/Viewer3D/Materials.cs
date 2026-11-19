@@ -1027,6 +1027,7 @@ namespace Orts.Viewer3D
                 {
                     shader.SetMatrix(item.XNAMatrix, ref XNAViewMatrix, ref XNAProjectionMatrix);
                     shader.ZBias = item.RenderPrimitive.ZBias;
+                    shader.SetSignalCastReceiver(item.Flags);
                     ShaderPasses.Current.Apply();
 
                     // SamplerStates can only be set after the ShaderPasses.Current.Apply().
@@ -1035,6 +1036,7 @@ namespace Orts.Viewer3D
                     item.RenderPrimitive.Draw(graphicsDevice);
                 }
             }
+            shader.SetSignalCastReceiver(ShapeFlags.None);
         }
 
         public override void ResetState(GraphicsDevice graphicsDevice)

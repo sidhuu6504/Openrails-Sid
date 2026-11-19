@@ -244,9 +244,12 @@ namespace Orts.Viewer3D.RollingStock
             }
 
             var wagonFolderSlash = Path.GetDirectoryName(car.WagFilePath) + @"\";
+            var bodyFlags = ShapeFlags.ShadowCaster;
+            if (car.WagonType == TrainCar.WagonTypes.Passenger || car.HasPassengerCapacity)
+                bodyFlags |= ShapeFlags.PassengerCoach;
 
             TrainCarShape = car.MainShapeFileName != string.Empty
-                ? new PoseableShape(viewer, wagonFolderSlash + car.MainShapeFileName + '\0' + wagonFolderSlash, car.WorldPosition, ShapeFlags.ShadowCaster)
+                ? new PoseableShape(viewer, wagonFolderSlash + car.MainShapeFileName + '\0' + wagonFolderSlash, car.WorldPosition, bodyFlags)
                 : new PoseableShape(viewer, null, car.WorldPosition);
 
             // This insection initialises the MSTS style freight animation - can either be for a coal load, which will adjust with usage, or a static animation, such as additional shape.
