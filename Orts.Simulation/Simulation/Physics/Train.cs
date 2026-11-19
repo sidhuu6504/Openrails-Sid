@@ -2098,7 +2098,8 @@ namespace Orts.Simulation.Physics
         public virtual void physicsUpdate(float elapsedClockSeconds)
         {
             //if out of track, will set it to stop
-            if ((FrontTDBTraveller != null && FrontTDBTraveller.IsEnd) || (RearTDBTraveller != null && RearTDBTraveller.IsEnd))
+            bool atTrackEnd = (FrontTDBTraveller != null && FrontTDBTraveller.IsEnd) || (RearTDBTraveller != null && RearTDBTraveller.IsEnd);
+            if (atTrackEnd)
             {
                 if (FrontTDBTraveller.IsEnd && RearTDBTraveller.IsEnd)
                 {//if both travellers are out, very rare occation, but have to treat it
@@ -2233,6 +2234,8 @@ namespace Orts.Simulation.Physics
             ComputeCouplerForces(elapsedClockSeconds);
 
             UpdateCarSpeeds(elapsedClockSeconds);
+            if (!atTrackEnd)
+                EaseLowSpeedStop(elapsedClockSeconds);
             UpdateCouplerSlack(elapsedClockSeconds);
 
             // Update wind elements for the train, ie the wind speed, and direction, as well as the angle between the train and wind
@@ -5757,6 +5760,49 @@ namespace Orts.Simulation.Physics
                 }
                 car.PreviousCouplerSlackM = car.CouplerSlackM;
             }
+        }
+
+        void EaseLowSpeedStop(float elapsedTime)
+        {
+            const float easingStartSpeedMpS = 7f / 3.6f;
+            const float fullEasingSpeedMpS = 6f / 3.6f;
+            const float decelerationAtCrawlMpSS = 0.16f;
+            const float decelerationAtFullEasingMpSS = 0.38f;
+            var speed = Math.Abs(SpeedMpS);
+            if (!(speed > 0) || elapsedTime <= 0 || !IsActualPlayerTrain || ControlMode == TRAIN_CONTROL.TURNTABLE)
+                return;
+
+            var direction = Math.Sign(SpeedMpS);
+            float nextSpeed = 0;
+            bool braking = ControlMode == TRAIN_CONTROL.OUT_OF_CONTROL || EOT?.EOTEmergencyBrakingOn == true;
+            foreach (var car in Cars)
+            {
+                nextSpeed += car.SpeedMpS;
+                braking |= car.BrakeForceN > 0 || car.DynamicBrakeForceN > 0;
+            }
+            nextSpeed *= (float)direction / Cars.Count;
+
+            var entrySpeed = Math.Min(speed, easingStartSpeedMpS);
+            if (!braking || !(nextSpeed < entrySpeed))
+                return;
+
+            // Apply the limit to the speed produced by the brakes and couplers, before moving the cars.
+            // A step crossing into the easing range only spends part of its time there.
+            var timeInRange = elapsedTime * (entrySpeed - nextSpeed) / (speed - nextSpeed);
+            var easingBlend = MathHelper.SmoothStep(0f, 1f,
+                (easingStartSpeedMpS - entrySpeed) / (easingStartSpeedMpS - fullEasingSpeedMpS));
+            var targetDecelerationMpSS = MathHelper.Lerp(decelerationAtCrawlMpSS, decelerationAtFullEasingMpSS,
+                Math.Min(1f, entrySpeed / fullEasingSpeedMpS));
+            var minimumSpeed = Math.Max(0, entrySpeed - targetDecelerationMpSS * timeInRange);
+            var easedSpeed = MathHelper.Lerp(nextSpeed, Math.Max(nextSpeed, minimumSpeed), easingBlend);
+            if (easedSpeed <= nextSpeed)
+                return;
+
+            // Gradually bring the cars to the same speed so the rear of the train
+            // and the cab follow the same stop even when individual brakes differ.
+            var correction = direction * (easedSpeed - nextSpeed);
+            foreach (var car in Cars)
+                car.SpeedMpS = MathHelper.Lerp(car.SpeedMpS + correction, direction * easedSpeed, easingBlend);
         }
 
         //================================================================================================//
