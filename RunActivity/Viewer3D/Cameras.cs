@@ -23,6 +23,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Input;
 using Orts.Common;
 using Orts.Formats.Msts;
 using Orts.Simulation;
@@ -54,6 +55,7 @@ namespace Orts.Viewer3D
         public WorldLocation CameraWorldLocation { get { return cameraLocation; } }
         protected int MouseScrollValue;
         protected internal float FieldOfView;
+        protected float? WheelZoomTarget;
 
         protected Matrix xnaView;
         public Matrix XnaView { get { return xnaView; } }
@@ -114,6 +116,7 @@ namespace Orts.Viewer3D
         {
             cameraLocation.Restore(input);
             FieldOfView = input.ReadSingle();
+            WheelZoomTarget = null;
         }
 
         /// <summary>
@@ -122,6 +125,7 @@ namespace Orts.Viewer3D
         public virtual void Reset()
         {
             FieldOfView = Viewer.Settings.ViewingFOV;
+            WheelZoomTarget = null;
             ScreenChanged();
         }
 
@@ -266,21 +270,51 @@ namespace Orts.Viewer3D
         {
         }
 
-        // TODO: Add a way to record this zoom operation for Replay.
-        protected void ZoomByMouseWheel(float speed)
+        protected void ZoomByMouseWheel(ElapsedTime elapsedTime)
         {
             // TODO: Property input processing through WindowManager.
-            if (UserInput.IsMouseWheelChanged && (!UserInput.IsDown(UserCommand.GameSwitchWithMouse) || !(this is ThreeDimCabCamera)))
+            if (UserInput.IsMouseWheelChanged && !Viewer.HelpWindow.Visible &&
+                (!UserInput.IsDown(UserCommand.GameSwitchWithMouse) || !(this is ThreeDimCabCamera)))
             {
-                Point mousePosition = new Point(UserInput.MouseX, UserInput.MouseY);
-                Window mouseActiveWindow = Viewer.WindowManager.VisibleWindows.LastOrDefault(w => w.Interactive && w.Location.Contains(mousePosition));
-                // Will not zoom-in-out when mouse pointer above a window
-                if (mouseActiveWindow == null) 
+                var mousePosition = new Point(UserInput.MouseX, UserInput.MouseY);
+                if (!Viewer.WindowManager.VisibleWindows.Any(w => w.Interactive && w.Location.Contains(mousePosition)))
                 {
-                    var fieldOfView = MathHelper.Clamp(FieldOfView - speed * UserInput.MouseWheelChange / 10, 1, 135);
-                    new FieldOfViewCommand(Viewer.Log, fieldOfView);
+                    var pressedKeys = UserInput.GetPressedKeys();
+                    bool extendedZoom = UserInput.IsDown(UserCommand.CameraMoveFast) ||
+                        pressedKeys.Contains(Keys.LeftShift) || pressedKeys.Contains(Keys.RightShift);
+                    float currentTarget = WheelZoomTarget ?? FieldOfView;
+                    float target = GetWheelZoomTarget(currentTarget, UserInput.MouseWheelChange > 0, extendedZoom, Style);
+                    if (target != currentTarget)
+                    {
+                        Viewer.CheckReplaying();
+                        WheelZoomTarget = target;
+                    }
                 }
             }
+
+            if (WheelZoomTarget is not float zoomTarget || elapsedTime.RealSeconds <= 0)
+                return;
+
+            // Match the reference's 20% interpolation per frame at 60 FPS.
+            float blend = 1f - MathF.Pow(0.8f, elapsedTime.RealSeconds * 60f);
+            float fieldOfView = MathHelper.Lerp(FieldOfView, zoomTarget, blend);
+            if (Math.Abs(fieldOfView - zoomTarget) <= 0.01f)
+            {
+                fieldOfView = zoomTarget;
+                WheelZoomTarget = null;
+            }
+
+            if (fieldOfView != FieldOfView)
+                new FieldOfViewCommand(Viewer.Log, fieldOfView);
+        }
+
+        static float GetWheelZoomTarget(float currentTarget, bool zoomIn, bool extendedZoom, Styles style)
+        {
+            if (!extendedZoom)
+                return zoomIn ? 15f : 60f;
+
+            float step = style == Styles.External ? 4f : 6f;
+            return MathHelper.Clamp(currentTarget + (zoomIn ? -step : step), 1f, 135f);
         }
 
         /// <summary>
@@ -649,7 +683,7 @@ namespace Orts.Viewer3D
             if (UserInput.IsDown(UserCommand.CameraPanDown)) PanUp(-speed);
             if (UserInput.IsDown(UserCommand.CameraZoomIn)) ZoomIn(speed * ZoomFactor);
             if (UserInput.IsDown(UserCommand.CameraZoomOut)) ZoomIn(-speed * ZoomFactor);
-            ZoomByMouseWheel(speed);
+            ZoomByMouseWheel(elapsedTime);
 
             if (UserInput.IsPressed(UserCommand.CameraPanRight) || UserInput.IsPressed(UserCommand.CameraPanLeft))
             {
@@ -1213,7 +1247,7 @@ namespace Orts.Viewer3D
 
             if (UserInput.IsDown(UserCommand.CameraZoomOut)) ZoomIn(speed * ZoomFactor);
             if (UserInput.IsDown(UserCommand.CameraZoomIn)) ZoomIn(-speed * ZoomFactor);
-            ZoomByMouseWheel(speed);
+            ZoomByMouseWheel(elapsedTime);
 
             if (UserInput.IsPressed(UserCommand.CameraZoomOut) || UserInput.IsPressed(UserCommand.CameraZoomIn))
             {
@@ -1675,7 +1709,7 @@ namespace Orts.Viewer3D
             if (UserInput.IsDown(UserCommand.CameraRotateRight) || UserInput.IsDown(UserCommand.CameraPanRight)) RotateRight(speed);
 
             // Zoom
-            ZoomByMouseWheel(speed);
+            ZoomByMouseWheel(elapsedTime);
 
             // Support for replaying camera rotation movements
             if (UserInput.IsPressed(UserCommand.CameraRotateUp) || UserInput.IsPressed(UserCommand.CameraRotateDown)
@@ -1826,7 +1860,7 @@ namespace Orts.Viewer3D
                 MoveCameraXYZ(x, 0, 0);
             }
             // Zoom
-            ZoomByMouseWheel(speed);
+            ZoomByMouseWheel(elapsedTime);
 
             // Support for replaying camera rotation movements
             if (UserInput.IsPressed(UserCommand.CameraPanUp) || UserInput.IsPressed(UserCommand.CameraPanDown))
@@ -2214,6 +2248,7 @@ namespace Orts.Viewer3D
         public override void Reset()
         {
             FieldOfView = Viewer.Settings.ViewingFOV;
+            WheelZoomTarget = null;
             RotationXRadians = RotationYRadians = XRadians = YRadians = ZRadians = 0;
             Viewer.CabYOffsetPixels = (Viewer.DisplaySize.Y - Viewer.CabHeightPixels) / 2;
             Viewer.CabXOffsetPixels = (Viewer.CabWidthPixels - Viewer.DisplaySize.X) / 2;
@@ -2227,6 +2262,7 @@ namespace Orts.Viewer3D
 
         public void Initialize()
         {
+            WheelZoomTarget = null;
             if (Viewer.Settings.Letterbox2DCab)
             {
                 float fovFactor = 1f - Math.Max((float)Viewer.CabXLetterboxPixels / Viewer.DisplaySize.X, (float)Viewer.CabYLetterboxPixels / Viewer.DisplaySize.Y);
@@ -2404,6 +2440,7 @@ namespace Orts.Viewer3D
                 ScrollRight(true, speed);
             if (UserInput.IsDown(UserCommand.CameraScrollLeft))
                 ScrollRight(false, speed);
+            ZoomByMouseWheel(elapsedTime);
             if (UserInput.IsPressed(UserCommand.CameraToggleLetterboxCab))
             {
                 LetterboxProperty.Value = !LetterboxProperty.Value;
@@ -2500,7 +2537,7 @@ namespace Orts.Viewer3D
             if (UserInput.IsDown(UserCommand.CameraZoomIn)) ZoomIn(speed * 2);
             if (UserInput.IsDown(UserCommand.CameraZoomOut)) ZoomIn(-speed * 2);
 
-            ZoomByMouseWheel(speed);
+            ZoomByMouseWheel(elapsedTime);
 
             var trainCars = Viewer.SelectedTrain.Cars;
             if (UserInput.IsPressed(UserCommand.CameraCarNext))
