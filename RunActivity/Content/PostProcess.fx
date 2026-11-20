@@ -15,7 +15,12 @@ sampler2D SpriteTextureSampler = sampler_state
 float2 PixelSize;
 
 float2 SunScreenPos = float2(0.15, 0.20);
+float SunViewportWeight = 0.0;
 float SunActiveFactor = 0.0;
+float4x4 InverseViewProjection;
+float3 SunDirection;
+float3 SunRight;
+float3 SunUp;
 
 // --- 1. FXAA SETTINGS ---
 float FXAA_Subpix = 0.75;
@@ -26,12 +31,10 @@ float BloomIntensity = 0.10;
 float BloomRadius = 3.0;
 
 // --- 3. CLEAN LONG-REACH GOLDEN GOD RAYS ---
-float GodRayIntensity = 0.65;
-float GodRayDensity = 0.98;
-float GodRayDecay = 0.992;
+float GodRayIntensity = 0.30;
 
 // --- 4. SUBTLE LENS GLARE (സൂര്യന്റെ വൃത്തം മറയാത്ത മിതമായ ഗ്ലെയർ) ---
-float LensGlareIntensity = 0.26;
+float LensGlareIntensity = 0.12;
 
 struct VertexShaderOutput
 {
@@ -129,104 +132,70 @@ float3 ComputeBloom(float2 uv)
 }
 
 // =======================================================================
-// 3. DISTINCT SMALL CIRCULAR SUN DISC (ചെറിയ വട്ടത്തിലുള്ള സൂര്യൻ)
+// 3. SUN DISC AND SHAFTS ALIGNED TO THE WORLD SUN DIRECTION
 // =======================================================================
-float3 RenderCrispSunDisc(float2 uv, float3 currentScene)
+float3 SolarCoordinates(float2 uv)
 {
-    if (SunActiveFactor <= 0.001) return currentScene;
-
-    bool sunOnScreen = (SunScreenPos.x >= -0.05 && SunScreenPos.x <= 1.05 && SunScreenPos.y >= -0.05 && SunScreenPos.y <= 1.05);
-    if (!sunOnScreen) return currentScene;
-
-    // ആകാശത്ത് മാത്രമേ സൂര്യനെ വരയ്ക്കാവൂ (മരങ്ങളോ കെട്ടിടങ്ങളോ പ്ലാറ്റ്‌ഫോമോ ആണെങ്കിൽ സൂര്യൻ മറയും)
-    float pixelLuma = GetLuma(currentScene);
-    float isSky = smoothstep(0.55, 0.72, pixelLuma);
-    if (isSky <= 0.01) return currentScene;
-
-    float2 aspect = float2(1.77, 1.0);
-    float dist = length((uv - SunScreenPos) * aspect);
-
-    // 1. കൃത്യമായ ചെറിയ വൃത്താകൃതിയിലുള്ള സൂര്യബിംബം (Radius ~ 0.019)
-    float sunCore = smoothstep(0.022, 0.015, dist);
-
-    // 2. സൂര്യന് തൊട്ടുചുറ്റുമുള്ള നേരിയ സ്വർണ്ണ തിളക്കം (Soft Corona)
-    float sunCorona = exp(-dist * 38.0) * 0.45;
-
-    float3 discColor = float3(1.0, 0.98, 0.90);
-    float3 coronaColor = float3(1.05, 0.90, 0.65);
-
-    // സൂര്യന്റെ വൃത്തം നല്ല വൃത്തിയായി തെളിഞ്ഞു കാണാൻ lerp ഉപയോഗിക്കുന്നു
-    float3 result = lerp(currentScene, discColor, sunCore * isSky * SunActiveFactor);
-    result += coronaColor * sunCorona * isSky * SunActiveFactor;
-
-    return result;
+    float2 ndc = float2(2.0 * uv.x - 1.0, 1.0 - 2.0 * uv.y);
+    float3 viewRay = normalize(mul(float4(ndc, 0.0, 1.0), InverseViewProjection).xyz);
+    return float3(dot(viewRay, SunRight), dot(viewRay, SunUp), dot(viewRay, SunDirection));
 }
 
-// =======================================================================
-// 4. VOLUMETRIC GOD RAYS (Leaves Center Clean so Sun Disc Stands Out)
-// =======================================================================
-float3 ComputeGodRays(float2 uv)
+float3 RenderSunDisc(float3 solar, float3 sceneColor)
 {
-    if (SunActiveFactor <= 0.001) return float3(0.0, 0.0, 0.0);
+    // The angular radius stays constant through zoom and at the edges of the view.
+    const float solarRadius = 0.00465;
+    float radius = length(solar.xy);
+    float edge = clamp(fwidth(radius) * 0.7, 0.00025, 0.0025);
+    if (solar.z <= 0.0 || radius > 0.03) return sceneColor;
 
-    const int NUM_SAMPLES = 64;
-    float2 deltaTexCoord = (uv - SunScreenPos);
-    deltaTexCoord *= (1.0 / (float)NUM_SAMPLES) * GodRayDensity;
+    float sky = smoothstep(0.48, 0.70, GetLuma(sceneColor));
+    float disc = 1.0 - smoothstep(solarRadius - edge, solarRadius + edge, radius);
+    float corona = exp2(-max(0.0, radius - solarRadius) * 300.0) *
+        (1.0 - smoothstep(0.02, 0.03, radius)) * 0.10;
 
-    float2 sunDir = uv - SunScreenPos;
-    float angle = atan2(sunDir.y, sunDir.x * 1.77);
-    float rawWave = 0.5 + 0.5 * sin(angle * 9.0 + 0.6) * cos(angle * 5.0);
-    float beamPattern = 0.25 + 0.75 * pow(rawWave, 2.4);
+    return lerp(sceneColor, float3(1.0, 0.98, 0.90), disc * sky * SunActiveFactor) +
+        float3(1.0, 0.87, 0.63) * corona * sky * SunActiveFactor;
+}
 
-    float2 currentUV = uv;
-    float illuminationDecay = 1.0;
-    float3 godRays = float3(0.0, 0.0, 0.0);
+float SampleShaftVisibility(float2 uv)
+{
+    if (SunViewportWeight <= 0.0) return 1.0;
 
+    const int sampleCount = 12;
+    float visibility = 0.0;
     [unroll]
-    for (int i = 0; i < NUM_SAMPLES; i++)
+    for (int i = 0; i < sampleCount; i++)
     {
-        currentUV -= deltaTexCoord;
-
-        bool isInsideScreen = (currentUV.x >= 0.0 && currentUV.x <= 1.0 && currentUV.y >= 0.0 && currentUV.y <= 1.0);
-
-        float3 sampleCol;
-        float skyMask;
-
-        if (isInsideScreen)
-        {
-            sampleCol = tex2D(SpriteTextureSampler, currentUV).xyz;
-            float luma = GetLuma(sampleCol);
-
-            float lumaLeft  = GetLuma(tex2D(SpriteTextureSampler, saturate(currentUV + float2(-PixelSize.x * 4.0, 0.0))).xyz);
-            float lumaRight = GetLuma(tex2D(SpriteTextureSampler, saturate(currentUV + float2( PixelSize.x * 4.0, 0.0))).xyz);
-            float lumaUp    = GetLuma(tex2D(SpriteTextureSampler, saturate(currentUV + float2(0.0, -PixelSize.y * 4.0))).xyz);
-            float wireImmuneLuma = max(luma, max(lumaLeft, max(lumaRight, lumaUp)));
-
-            skyMask = smoothstep(0.68, 0.88, wireImmuneLuma);
-        }
-        else
-        {
-            float offscreenVerticalFade = smoothstep(-0.25, 0.05, SunScreenPos.y);
-            sampleCol = float3(1.0, 0.98, 0.92);
-            skyMask = (currentUV.y < 0.45) ? (0.80 * offscreenVerticalFade) : 0.0;
-        }
-        
-        float distToSun = length((currentUV - SunScreenPos) * float2(0.75, 0.85));
-        float radialMask = saturate(1.80 - distToSun * 0.42);
-
-        sampleCol *= skyMask * radialMask * illuminationDecay;
-        godRays += sampleCol;
-        illuminationDecay *= GodRayDecay;
+        // Favor the sky near the light, where silhouettes shape the shafts.
+        float remaining = 1.0 - (i + 0.5) / sampleCount;
+        float2 sampleUV = lerp(SunScreenPos, uv, remaining * remaining);
+        float sky = GetLuma(tex2D(SpriteTextureSampler, saturate(sampleUV)).rgb);
+        float edgeDistance = min(min(sampleUV.x, 1.0 - sampleUV.x), min(sampleUV.y, 1.0 - sampleUV.y));
+        visibility += lerp(1.0, smoothstep(0.50, 0.84, sky), smoothstep(0.0, 0.08, edgeDistance));
     }
+    return lerp(1.0, 0.70 + 0.30 * visibility / sampleCount, SunViewportWeight);
+}
 
-    // സൂര്യന്റെ വൃത്തത്തിന് ചുറ്റും (dist < 0.18) തിളക്കം കുറച്ചു നിർത്തുന്നു, അതിനാൽ ചെറിയ സൂര്യബിംബം വ്യക്തമായി കാണാം
-    float screenDist = length((uv - SunScreenPos) * float2(1.77, 1.0));
-    float nearSunDamping = lerp(0.12, 1.0, smoothstep(0.03, 0.24, screenDist));
+float3 ComputeGodRays(float2 uv, float3 solar)
+{
+    if (solar.z <= 0.0) return 0.0;
 
-    float groundProtection = saturate(1.15 - uv.y * 0.60);
-    float3 naturalSunTint = float3(1.12, 0.98, 0.78);
+    float radius = length(solar.xy);
+    if (radius < 0.008 || radius > 0.78) return 0.0;
 
-    return (godRays / (float)NUM_SAMPLES) * GodRayIntensity * naturalSunTint * beamPattern * nearSunDamping * groundProtection * SunActiveFactor;
+    // The angle and taper are relative to world up and the sun, even when the sun leaves the screen.
+    float downward = saturate(0.5 - 0.5 * solar.y / radius);
+    float reach = lerp(0.24, 0.78, downward);
+    float taper = 1.0 - smoothstep(reach * 0.32, reach, radius);
+    if (taper <= 0.0) return 0.0;
+
+    float angle = atan2(solar.y, solar.x);
+    float wave = 0.5 + 0.5 * sin(angle * 9.0 + 0.6) * cos(angle * 5.0);
+    float beam = 0.10 + 0.90 * pow(wave, 2.4);
+    float nearSun = smoothstep(0.008, 0.075, radius);
+    float strength = beam * taper * nearSun * SampleShaftVisibility(uv) * GodRayIntensity * SunActiveFactor;
+    return float3(1.0, 0.86, 0.63) * strength;
 }
 
 // =======================================================================
@@ -234,33 +203,27 @@ float3 ComputeGodRays(float2 uv)
 // =======================================================================
 float3 ComputeLensGlare(float2 uv)
 {
-    if (SunActiveFactor <= 0.001) return float3(0.0, 0.0, 0.0);
+    if (SunViewportWeight <= 0.001) return 0.0;
 
-    bool sunOnScreen = (SunScreenPos.x >= -0.05 && SunScreenPos.x <= 1.05 && SunScreenPos.y >= -0.05 && SunScreenPos.y <= 1.05);
-    float sunVisibility = 0.0;
+    float2 spread = float2(0.025, 0.04);
+    float maxSkyLuma = 0.0;
 
-    if (sunOnScreen)
+    [unroll]
+    for (int y = -1; y <= 1; y++)
     {
-        float2 spread = float2(0.025, 0.04);
-        float maxSkyLuma = 0.0;
-
         [unroll]
-        for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++)
         {
-            [unroll]
-            for (int x = -1; x <= 1; x++)
-            {
-                float2 checkUV = saturate(SunScreenPos + float2(x, y) * spread);
-                float l = GetLuma(tex2D(SpriteTextureSampler, checkUV).xyz);
-                maxSkyLuma = max(maxSkyLuma, l);
-            }
+            float2 checkUV = saturate(SunScreenPos + float2(x, y) * spread);
+            float l = GetLuma(tex2D(SpriteTextureSampler, checkUV).xyz);
+            maxSkyLuma = max(maxSkyLuma, l);
         }
-        sunVisibility = smoothstep(0.68, 0.88, maxSkyLuma);
     }
 
-    if (sunVisibility <= 0.01) return float3(0.0, 0.0, 0.0);
+    float sunVisibility = smoothstep(0.68, 0.88, maxSkyLuma) * SunViewportWeight;
+    if (sunVisibility <= 0.001) return 0.0;
 
-    float2 aspect = float2(1.77, 1.0);
+    float2 aspect = float2(PixelSize.y / PixelSize.x, 1.0);
     float2 delta = (uv - SunScreenPos) * aspect;
     float dist = length(delta);
 
@@ -302,15 +265,13 @@ float4 PS_Main(VertexShaderOutput input) : COLOR0
 
     float3 sceneColor = ApplyFXAA(uv);
     float3 bloom = ComputeBloom(uv);
-    float3 godRays = ComputeGodRays(uv);
-    float3 lensGlare = ComputeLensGlare(uv);
+    if (SunActiveFactor > 0.001)
+    {
+        float3 solar = SolarCoordinates(uv);
+        sceneColor = RenderSunDisc(solar, sceneColor) + ComputeGodRays(uv, solar) + ComputeLensGlare(uv);
+    }
 
-    // ആദ്യം ആകാശത്ത് ചെറിയ വട്ടത്തിലുള്ള സൂര്യനെ തെളിച്ചു വരയ്ക്കുന്നു
-    float3 sceneWithSun = RenderCrispSunDisc(uv, sceneColor);
-
-    float3 finalColor = sceneWithSun + bloom + godRays + lensGlare;
-
-    return float4(saturate(finalColor), 1.0) * input.Color;
+    return float4(saturate(sceneColor + bloom), 1.0) * input.Color;
 }
 
 technique SpriteDrawing

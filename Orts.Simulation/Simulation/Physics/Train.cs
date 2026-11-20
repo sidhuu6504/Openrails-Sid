@@ -21039,6 +21039,9 @@ namespace Orts.Simulation.Physics
             public DateTime departureDT;
             public bool Passed;
 
+            public const int MinimumStationStopSeconds = 90;
+            int MinimumDwellSeconds => ActualStopType == STOPTYPE.STATION_STOP && !PassingOnly ? MinimumStationStopSeconds : 0;
+
             // variables for activity mode only
             public const int NumSecPerPass = 10; // number of seconds to board of a passengers
             public const int DefaultFreightStopTime = 20; // MSTS stoptime for freight trains
@@ -21394,6 +21397,17 @@ namespace Orts.Simulation.Physics
                 return ((StationStop)this.MemberwiseClone());
             }
 
+            internal int MinimumDwellRemaining(int presentTime)
+            {
+                if (MinimumDwellSeconds == 0 || ActualArrival == -1)
+                    return 0;
+
+                const int secondsPerDay = 24 * 3600;
+                int elapsed = (presentTime - ActualArrival) % secondsPerDay;
+                if (elapsed < 0) elapsed += secondsPerDay;
+                return Math.Max(0, MinimumDwellSeconds - elapsed);
+            }
+
             /// <summary>
             /// Calculate actual depart time
             /// Make special checks for stops arount midnight
@@ -21412,6 +21426,7 @@ namespace Orts.Simulation.Physics
                 if (AllowDepartEarly || ArrivalTime < 0)
                 {
                     stoppedTrain.ComputeTrainBoardingTime(this, ref stopTime);
+                    stopTime = Math.Max(stopTime, MinimumDwellSeconds);
                     ActualDepart = ActualArrival + stopTime;
 
                     // correct for times around midnight
@@ -21442,6 +21457,7 @@ namespace Orts.Simulation.Physics
 
                 // compute boarding time (depends on train type)
                 var validSched = stoppedTrain.ComputeTrainBoardingTime(this, ref stopTime);
+                stopTime = Math.Max(stopTime, MinimumDwellSeconds);
 
                 // correct departure time for stop around midnight
                 int correctedTime = ActualArrival + stopTime;

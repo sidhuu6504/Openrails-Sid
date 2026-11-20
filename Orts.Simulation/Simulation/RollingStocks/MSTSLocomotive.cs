@@ -298,6 +298,8 @@ namespace Orts.Simulation.RollingStocks
 
         // simulation parameters
         public bool ManualHorn = false;
+        internal bool AIDepartureHorn;
+        internal bool AIDepartureBell;
         public bool TCSHorn = false;
         public bool Horn = false;
         protected bool PreviousHorn = false;
@@ -3265,19 +3267,21 @@ namespace Orts.Simulation.RollingStocks
         /// </summary>
         protected virtual void UpdateHornAndBell(float elapsedClockSeconds)
         {
-            Horn = ManualHorn || TCSHorn;
+            Horn = ManualHorn || TCSHorn || AIDepartureHorn;
             if (Horn && !PreviousHorn)
             {
                 HornRecent = true;
                 SignalEvent(Event.HornOn);
-                if (MPManager.IsMultiPlayer()) MPManager.Notify((new MSGEvent(MPManager.GetUserName(), "HORN", 1)).ToString());
+                if (MPManager.IsMultiPlayer() && Train?.IsActualPlayerTrain == true)
+                    MPManager.Notify((new MSGEvent(MPManager.GetUserName(), "HORN", 1)).ToString());
             }
             else if (!Horn && PreviousHorn)
             {
                 // Research indicates ditch light horn timer starts when horn button is released
                 HornStartTime = (float)Simulator.GameTime;
                 SignalEvent(Event.HornOff);
-                if (MPManager.IsMultiPlayer()) MPManager.Notify((new MSGEvent(MPManager.GetUserName(), "HORN", 0)).ToString());
+                if (MPManager.IsMultiPlayer() && Train?.IsActualPlayerTrain == true)
+                    MPManager.Notify((new MSGEvent(MPManager.GetUserName(), "HORN", 0)).ToString());
             }
 
             if (HornStartTime != null && !Horn && Simulator.GameTime - HornStartTime > HornTimerS)
@@ -3286,11 +3290,11 @@ namespace Orts.Simulation.RollingStocks
                 HornStartTime = null;
             }
 
-            if (ManualBell)
+            if (ManualBell || AIDepartureBell)
             {
                 BellState = SoundState.Sound;
             }
-            else if (DoesHornTriggerBell && Horn)
+            else if (DoesHornTriggerBell && (ManualHorn || TCSHorn))
             {
                 BellState = SoundState.ContinuousSound;
             }
@@ -3305,12 +3309,14 @@ namespace Orts.Simulation.RollingStocks
                 BellRecent = true;
                 BellStartTime = (float)Simulator.GameTime;
                 SignalEvent(Event.BellOn);
-                if (Train.TrainType != Train.TRAINTYPE.REMOTE && MPManager.IsMultiPlayer()) MPManager.Notify((new MSGEvent(MPManager.GetUserName(), "BELL", 1)).ToString());
+                if (MPManager.IsMultiPlayer() && Train?.IsActualPlayerTrain == true)
+                    MPManager.Notify((new MSGEvent(MPManager.GetUserName(), "BELL", 1)).ToString());
             }
             else if (!Bell && PreviousBell)
             {
                 SignalEvent(Event.BellOff);
-                if (Train.TrainType != Train.TRAINTYPE.REMOTE && MPManager.IsMultiPlayer()) MPManager.Notify((new MSGEvent(MPManager.GetUserName(), "BELL", 0)).ToString());
+                if (MPManager.IsMultiPlayer() && Train?.IsActualPlayerTrain == true)
+                    MPManager.Notify((new MSGEvent(MPManager.GetUserName(), "BELL", 0)).ToString());
             }
 
             if (BellStartTime != null && !Bell && Simulator.GameTime - BellStartTime > BellTimerS)
