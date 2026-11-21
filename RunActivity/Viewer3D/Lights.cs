@@ -492,6 +492,8 @@ namespace Orts.Viewer3D
                 Viewer.PlayerTrain.TrainType == Train.TRAINTYPE.REMOTE || Viewer.PlayerTrain.TrainType == Train.TRAINTYPE.STATIC, "PlayerTrain.LeadLocomotive must be PlayerLocomotive.");
             var leadLocomotiveCar = Car.Train?.LeadLocomotive; // Note: Will return null for AI trains, this is intended behavior
             var leadLocomotive = leadLocomotiveCar as MSTSLocomotive;
+            bool automaticAILights = Car.Train?.TrainType == Train.TRAINTYPE.AI &&
+                !Car.Train.Autopilot && !Car.Train.IsActualPlayerTrain;
 
             // There are a lot of conditions now! IgnoredConditions[] stores which conditions are ignored, allowing shortcutting of many of these calculations
             // Should prevent some unneeded computation, but is a little messy. May revise in the future
@@ -514,7 +516,7 @@ namespace Orts.Viewer3D
                 && (Car.Train == Viewer.PlayerTrain || Car.Train.TrainType == Train.TRAINTYPE.REMOTE || Car.Train.TrainType == Train.TRAINTYPE.AI);
             // Time of day
             bool newIsDay = false;
-            if (!Car.Lights.IgnoredConditions[5])
+            if (!Car.Lights.IgnoredConditions[5] || automaticAILights)
             {
                 if (Viewer.Settings.UseMSTSEnv == false)
                     newIsDay = Viewer.World.Sky.SolarDirection.Y > 0;
@@ -524,6 +526,8 @@ namespace Orts.Viewer3D
             }
             // Weather
             WeatherType newWeather = !Car.Lights.IgnoredConditions[6] ? Viewer.Simulator.WeatherType : WeatherType.Clear;
+            if (automaticAILights && !Car.Lights.IgnoredConditions[0])
+                newTrainHeadlight = !newIsDay || Viewer.Simulator.WeatherType == WeatherType.Rain ? 2 : 0;
             // Coupling
             bool newCarCoupledFront = !Car.Lights.IgnoredConditions[7] && Car.Train != null && (Car.Train.Cars.Count > 1) && ((Car.Flipped ? Car.Train.LastCar : Car.Train.FirstCar) != Car);
             bool newCarCoupledRear = !Car.Lights.IgnoredConditions[7] && Car.Train != null && (Car.Train.Cars.Count > 1) && ((Car.Flipped ? Car.Train.FirstCar : Car.Train.LastCar) != Car);
@@ -560,8 +564,8 @@ namespace Orts.Viewer3D
             if (Car.Train != null && Viewer.PlayerLocomotive != null &&
                 Car.Train == Viewer.PlayerLocomotive.Train)
                 sharedLightController = Viewer.PlayerLocomotive as MSTSLocomotive;
-            bool newWhiteMarker = !Car.Lights.IgnoredConditions[15] && sharedLightController != null
-                && sharedLightController.WhiteMarker;
+            bool newWhiteMarker = !Car.Lights.IgnoredConditions[15] &&
+                (automaticAILights || sharedLightController?.WhiteMarker == true);
             bool newRedMarker = !Car.Lights.IgnoredConditions[16] && sharedLightController != null
                 && sharedLightController.RedMarker;
             bool newFlasherLight = !Car.Lights.IgnoredConditions[17] && sharedLightController != null

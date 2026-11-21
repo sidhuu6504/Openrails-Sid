@@ -79,6 +79,17 @@ namespace Orts.Simulation.AIs
 
         public float PathLength;
 
+        enum DepartureSound { Horn, Bell, Sander }
+        enum DeparturePhase { WaitForWarning, LongBlast, Gap, ShortBlast, WaitToMove }
+
+        MSTSLocomotive departureLocomotive;
+        SignalObject departureSignal;
+        DepartureSound departureSound;
+        DeparturePhase departurePhase;
+        float departureTimeRemaining;
+        bool departureWarningGiven;
+        bool departureSanderOn;
+
 
         public enum AI_MOVEMENT_STATE
         {
@@ -466,6 +477,7 @@ namespace Orts.Simulation.AIs
 
                 }
 
+                ApplyTrafficAcceleration();
                 BuildWaitingPointList(activityClearingDistanceM);
                 BuildStationList(activityClearingDistanceM);
 
@@ -612,12 +624,159 @@ namespace Orts.Simulation.AIs
             efficiency /= 100;
         }
 
+        protected void ApplyTrafficAcceleration()
+        {
+            if ((TrainType == TRAINTYPE.AI || TrainType == TRAINTYPE.AI_NOTSTARTED || TrainType == TRAINTYPE.AI_AUTOGENERATE) &&
+                !Autopilot && !IsActualPlayerTrain)
+            {
+                // 0.35 m/s² passenger and 0.25 m/s² freight with the standard settings.
+                // Timetable acceleration modifiers and the existing high-speed/EMU rules still apply.
+                MaxAccelMpSS *= IsFreight ? 0.5f : 0.35f;
+            }
+        }
+
+        void UpdateDepartureWarning(float elapsedClockSeconds)
+        {
+            if (PreUpdate || TrainType != TRAINTYPE.AI || Autopilot || IsActualPlayerTrain)
+            {
+                EndDepartureWarning();
+                departureWarningGiven = false;
+                return;
+            }
+
+            if (Math.Abs(SpeedMpS) > 0.05f)
+            {
+                EndDepartureWarning();
+                departureWarningGiven = false;
+                return;
+            }
+
+            bool canMove = MovementState == AI_MOVEMENT_STATE.ACCELERATING || MovementState == AI_MOVEMENT_STATE.BRAKING ||
+                MovementState == AI_MOVEMENT_STATE.FOLLOWING || MovementState == AI_MOVEMENT_STATE.RUNNING;
+            if (departureLocomotive != null)
+            {
+                if (departureSignal != null &&
+                    (NextSignalObject[0] != departureSignal ||
+                        !SignalPermitsDeparture(departureSignal)))
+                {
+                    EndDepartureWarning();
+                    MovementState = AI_MOVEMENT_STATE.STOPPED_EXISTING;
+                    HoldForDepartureWarning();
+                    return;
+                }
+
+                if (!canMove || departureLocomotive.Train != this)
+                {
+                    EndDepartureWarning();
+                    return;
+                }
+
+                departureTimeRemaining -= elapsedClockSeconds;
+                if (departureTimeRemaining <= 0f)
+                {
+                    switch (departurePhase)
+                    {
+                        case DeparturePhase.WaitForWarning:
+                            SetDepartureSound(true);
+                            departurePhase = DeparturePhase.LongBlast;
+                            departureTimeRemaining = 5f;
+                            break;
+                        case DeparturePhase.LongBlast:
+                            SetDepartureSound(false);
+                            departurePhase = DeparturePhase.Gap;
+                            departureTimeRemaining = 0.8f;
+                            break;
+                        case DeparturePhase.Gap:
+                            SetDepartureSound(true);
+                            departurePhase = DeparturePhase.ShortBlast;
+                            departureTimeRemaining = 2f;
+                            break;
+                        case DeparturePhase.ShortBlast:
+                            SetDepartureSound(false);
+                            departurePhase = DeparturePhase.WaitToMove;
+                            departureTimeRemaining = 10f;
+                            break;
+                        case DeparturePhase.WaitToMove:
+                            EndDepartureWarning();
+                            departureWarningGiven = true;
+                            if (AITrainThrottlePercent > 15f)
+                            {
+                                AITrainThrottlePercent = 15f;
+                                SetPercentsFromTrainToTrainset();
+                            }
+                            break;
+                    }
+                }
+            }
+            else if (!departureWarningGiven && canMove && AITrainThrottlePercent > 0f && AITrainBrakePercent <= 0f)
+            {
+                departureLocomotive = LeadLocomotive as MSTSLocomotive ?? Cars.OfType<MSTSLocomotive>().FirstOrDefault();
+                if (departureLocomotive == null)
+                    return;
+
+                // A red signal a train is already allowed to approach is not a departure signal.
+                if (ControlMode == TRAIN_CONTROL.AUTO_SIGNAL && NextSignalObject[0] is SignalObject signal &&
+                    SignalPermitsDeparture(signal))
+                    departureSignal = signal;
+                departureSound = (DepartureSound)Simulator.Random.Next(3);
+                departurePhase = DeparturePhase.WaitForWarning;
+                departureTimeRemaining = 30f;
+            }
+
+            if (departureLocomotive != null)
+                HoldForDepartureWarning();
+        }
+
+        static bool SignalPermitsDeparture(SignalObject signal) =>
+            signal.this_sig_lr(MstsSignalFunction.NORMAL) > MstsSignalAspect.STOP ||
+            signal.hasPermission == SignalObject.Permission.Granted;
+
+        void HoldForDepartureWarning()
+        {
+            AITrainThrottlePercent = 0f;
+            AITrainBrakePercent = 100f;
+            SetPercentsFromTrainToTrainset();
+        }
+
+        void SetDepartureSound(bool sounding)
+        {
+            switch (departureSound)
+            {
+                case DepartureSound.Horn:
+                    departureLocomotive.AIDepartureHorn = sounding;
+                    break;
+                case DepartureSound.Bell:
+                    departureLocomotive.AIDepartureBell = sounding;
+                    break;
+                case DepartureSound.Sander:
+                    if (sounding && !departureLocomotive.Sander)
+                    {
+                        departureLocomotive.SignalEvent(Event.SanderOn);
+                        departureSanderOn = true;
+                    }
+                    else if (!sounding && departureSanderOn)
+                    {
+                        departureLocomotive.SignalEvent(Event.SanderOff);
+                        departureSanderOn = false;
+                    }
+                    break;
+            }
+        }
+
+        void EndDepartureWarning()
+        {
+            if (departureLocomotive == null)
+                return;
+
+            SetDepartureSound(false);
+            departureLocomotive = null;
+            departureSignal = null;
+        }
+
         //================================================================================================//
         /// <summary>
-        /// Update
         /// Update function for a single AI train.
         /// </summary>
-
         public void AIUpdate(float elapsedClockSeconds, double clockTime, bool preUpdate)
         {
 #if DEBUG_CHECKTRAIN
@@ -656,7 +815,10 @@ namespace Orts.Simulation.AIs
 #endif
 
             if (TrainType == TRAINTYPE.AI_INCORPORATED || TrainType == TRAINTYPE.STATIC || MovementState == AI_MOVEMENT_STATE.SUSPENDED || MovementState == AI_MOVEMENT_STATE.FROZEN)
+            {
+                EndDepartureWarning();
                 return;
+            }
             // Check if at stop point and stopped.
             //          if ((NextStopDistanceM < actClearance) || (SpeedMpS <= 0 && MovementState == AI_MOVEMENT_STATE.STOPPED))
             // <CSComment> TODO: next if block is in effect only a workaround due to OR braking physics not working well with AI trains
@@ -706,6 +868,7 @@ namespace Orts.Simulation.AIs
                 // Check if out of control - if so, remove
                 if (ControlMode == TRAIN_CONTROL.OUT_OF_CONTROL && !(TrainType == TRAINTYPE.AI_PLAYERHOSTING || Autopilot))
                 {
+                    EndDepartureWarning();
                     Trace.TraceInformation("Train {0} ({1}) is removed for out of control, reason : {2}", Name, Number, OutOfControlReason.ToString());
                     RemoveTrain();
                     return;
@@ -798,6 +961,7 @@ namespace Orts.Simulation.AIs
                     }
                     break;
             }
+            UpdateDepartureWarning(elapsedClockSeconds);
 #if WITH_PATH_DEBUG
             //if (Simulator.Settings.EnhancedActCompatibility)
             {
@@ -1966,9 +2130,11 @@ namespace Orts.Simulation.AIs
                 currentAIStation = String.Concat(currentAIStation, " ", actualdepart.ToString(), "?", correctedTime.ToString());
             }
 #endif
-            if (actualdepart > correctedTime)
+            int minimumDwellRemaining = thisStation.MinimumDwellRemaining(presentTime);
+            if (actualdepart > correctedTime || minimumDwellRemaining > 0)
             {
                 if (thisStation.ActualStopType == StationStop.STOPTYPE.STATION_STOP &&
+                    minimumDwellRemaining == 0 &&
                     (actualdepart - 120 < correctedTime) &&
                      thisStation.HoldSignal)
                 {
@@ -6415,37 +6581,37 @@ namespace Orts.Simulation.AIs
                 else
                 {
                     {
+                        var station = StationStops.Count > 0 ? StationStops[0] : null;
+                        int minimumDwellRemaining = station?.MinimumDwellRemaining(presentTime) ?? 0;
                         int remaining;
-                        if (StationStops.Count == 0)
+                        if (station == null)
                         {
                             remaining = 0;
                         }
                         else
                         {
-                            int actualDepart = StationStops[0].ActualDepart;
+                            int actualDepart = station.ActualDepart;
                             int correctedTime = presentTime;
-                            if (presentTime > sixteenHundredHours && StationStops[0].DepartTime < eightHundredHours)
+                            if (presentTime > sixteenHundredHours && station.DepartTime < eightHundredHours)
                             {
                                 correctedTime = presentTime - (24 * 3600); // Correct to time before midnight (negative value!)
                             }
 
-                            remaining = actualDepart - correctedTime;
+                            remaining = Math.Max(actualDepart - correctedTime, minimumDwellRemaining);
                         }
 
                         // Set display text color
                         DisplayColor = remaining < 1 ? Color.LightGreen : remaining < 11 ? new Color(255, 255, 128) : Color.White;
 
                         // Clear holding signal
-                        if (remaining < (IsActualPlayerTrain ? 120 : 2) && remaining > 0 && StationStops[0].ExitSignal >= 0) // Within two minutes of departure and hold signal?
+                        if (minimumDwellRemaining == 0 && remaining < (IsActualPlayerTrain ? 120 : 2) &&
+                            station != null && station.ExitSignal >= 0 && HoldingSignals.Remove(station.ExitSignal))
                         {
-                            HoldingSignals.Remove(StationStops[0].ExitSignal);
-
                             if (ControlMode == TRAIN_CONTROL.AUTO_SIGNAL)
                             {
-                                SignalObject nextSignal = signalRef.SignalObjects[StationStops[0].ExitSignal];
+                                SignalObject nextSignal = signalRef.SignalObjects[station.ExitSignal];
                                 nextSignal.requestClearSignal(ValidRoute[0], routedForward, 0, false, null);
                             }
-                            StationStops[0].ExitSignal = -1;
                         }
 
                         // Check departure time

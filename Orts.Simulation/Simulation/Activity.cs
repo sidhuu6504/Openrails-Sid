@@ -791,6 +791,16 @@ namespace Orts.Simulation
         public bool ldbfevaldepartbeforeboarding = false;//Debrief Eval
         public static List<string> DbfEvalDepartBeforeBoarding = new List<string>();//Debrief Eval
 
+        double MinimumDepartureTime => ActArrive.HasValue
+            ? (ActArrive.Value - DateTime.MinValue).TotalSeconds + Train.StationStop.MinimumStationStopSeconds
+            : double.NegativeInfinity;
+
+        void ApplyMinimumBoardingTime()
+        {
+            BoardingS = Math.Max(BoardingS, Train.StationStop.MinimumStationStopSeconds);
+            BoardingEndS = Math.Max(BoardingEndS, MinimumDepartureTime);
+        }
+
         public ActivityTaskPassengerStopAt(Simulator simulator, ActivityTask prev, DateTime Arrive, DateTime Depart,
                  PlatformItem Platformend1, PlatformItem Platformend2)
         {
@@ -924,6 +934,9 @@ namespace Orts.Simulation
 
                         ldbfevaldepartbeforeboarding = false; // reset flag. Debrief Eval
                     }
+                    if (arrived)
+                        ApplyMinimumBoardingTime();
+
                     if  (MyPlayerTrain.NextSignalObject[0] != null)
                            distanceToNextSignal =  MyPlayerTrain.NextSignalObject[0].DistanceTo(MyPlayerTrain.FrontTDBTraveller);
                 }
@@ -983,7 +996,8 @@ namespace Orts.Simulation
                     else if (remaining < 11) DisplayColor = new Color(255, 255, 128);
                     else DisplayColor = Color.White;
 
-                    if (remaining < 120 && (MyPlayerTrain.TrainType != Train.TRAINTYPE.AI_PLAYERHOSTING))
+                    if (remaining < 120 && Simulator.ClockTime >= MinimumDepartureTime &&
+                        MyPlayerTrain.TrainType != Train.TRAINTYPE.AI_PLAYERHOSTING)
                     {
                         MyPlayerTrain.ClearStation(PlatformEnd1.LinkedPlatformItemId, PlatformEnd2.LinkedPlatformItemId, false);
                     }
@@ -1130,6 +1144,8 @@ namespace Orts.Simulation
             arrived = inf.ReadBoolean();
             maydepart = inf.ReadBoolean();
             distanceToNextSignal = inf.ReadSingle();
+            if (arrived && !maydepart)
+                ApplyMinimumBoardingTime();
         }
     }
 

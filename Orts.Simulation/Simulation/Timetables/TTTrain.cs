@@ -1160,6 +1160,7 @@ namespace Orts.Simulation.Timetables
                     }
                 }
 
+                ApplyTrafficAcceleration();
                 InitializeSignals(false);             // Get signal information
                 TCRoute.SetReversalOffset(Length);    // Set reversal information for first subpath
                 SetEndOfRouteAction();                // Set action to ensure train stops at end of route
@@ -3770,11 +3771,13 @@ namespace Orts.Simulation.Timetables
                 correctedTime = presentTime - (24 * 3600);
             }
 
-            remaining = actualdepart - correctedTime;
+            int minimumDwellRemaining = thisStation.MinimumDwellRemaining(presentTime);
+            remaining = Math.Max(actualdepart - correctedTime, minimumDwellRemaining);
 
-            if (actualdepart > correctedTime)
+            if (remaining > 0)
             {
                 if (thisStation.ActualStopType == StationStop.STOPTYPE.STATION_STOP &&
+                    minimumDwellRemaining == 0 &&
                     (actualdepart - 120 < correctedTime) &&
                      thisStation.HoldSignal)
                 {
@@ -10661,13 +10664,15 @@ namespace Orts.Simulation.Timetables
                             correctedTime = presentTime - (24 * 3600);  // Correct to time before midnight (negative value!)
                         }
 
-                        remaining = actualDepart - correctedTime;
+                        int minimumDwellRemaining = StationStops[0].MinimumDwellRemaining(presentTime);
+                        remaining = Math.Max(actualDepart - correctedTime, minimumDwellRemaining);
 
                         // Set display text color
                         DisplayColor = remaining < 1 ? Color.LightGreen : remaining < 11 ? new Color(255, 255, 128) : Color.White;
 
                         // Clear holding signal
-                        if (remaining < 120 && StationStops[0].ExitSignal >= 0 && HoldingSignals.Contains(StationStops[0].ExitSignal)) // Within two minutes of departure and hold signal?
+                        if (minimumDwellRemaining == 0 && remaining < 120 && StationStops[0].ExitSignal >= 0 &&
+                            HoldingSignals.Contains(StationStops[0].ExitSignal))
                         {
                             HoldingSignals.Remove(StationStops[0].ExitSignal);
 

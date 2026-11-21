@@ -1935,6 +1935,11 @@ namespace Orts.Simulation.Signalling
         /// </summary>
         public void StateUpdate()
         {
+            UpdateSignalHeads();
+        }
+
+        MstsSignalAspect UpdateSignalHeads()
+        {
             // reset approach control (must be explicitly reset as test in script may be conditional)
             ApproachControlSet = false;
 
@@ -1942,16 +1947,39 @@ namespace Orts.Simulation.Signalling
 
             if (MPManager.IsMultiPlayer())
             {
-                if (MPManager.IsClient()) return; //client won't handle signal update
+                if (MPManager.IsClient()) return this_sig_lr(MstsSignalFunction.NORMAL); // client won't handle signal update
 
                 //if there were hold manually, will not update
-                if (holdState == HoldState.ManualApproach || holdState == HoldState.ManualLock || holdState == HoldState.ManualPass) return;
+                if (holdState == HoldState.ManualApproach || holdState == HoldState.ManualLock || holdState == HoldState.ManualPass)
+                    return this_sig_lr(MstsSignalFunction.NORMAL);
             }
 
+            MstsSignalAspect routeAspect = MstsSignalAspect.STOP;
+            bool normalHeadFound = false;
+            bool? releasePending = null;
             for (int i = 0; i < SignalHeads.Count; i++)
             {
-                if (SignalHeads[i].Function == SignalFunction.NORMAL)
-                    SignalHeads[i].Update();
+                var head = SignalHeads[i];
+                if (head.Function != SignalFunction.NORMAL)
+                    continue;
+
+                var previousAspect = head.state;
+                int previousDrawState = head.draw_state;
+                head.Update();
+                if (head.state >= routeAspect)
+                {
+                    normalHeadFound = true;
+                    routeAspect = head.state;
+                }
+
+                // Keep the previous stop indication while the route is released. The route state,
+                // reservations and permission checks still use the ordinary signalling result.
+                if (previousAspect == MstsSignalAspect.STOP && head.state > MstsSignalAspect.STOP &&
+                    (releasePending ??= HasPendingBlockRelease()))
+                {
+                    head.state = previousAspect;
+                    head.draw_state = previousDrawState;
+                }
             }
 
             // next, update all other heads
@@ -1961,6 +1989,47 @@ namespace Orts.Simulation.Signalling
                     SignalHeads[i].Update();
             }
 
+            return normalHeadFound ? routeAspect : MstsSignalAspect.CLEAR_2;
+        }
+
+        bool HasPendingBlockRelease()
+        {
+            var route = enabledTrain != null ? signalRoute : hasFixedRoute ? fixedRoute : null;
+            if (route != null && route.Count > 0)
+            {
+                if (internalBlockState > InternalBlockstate.Reservable)
+                    return false; // Existing occupied-route and call-on rules still apply.
+
+                foreach (var element in route)
+                    if (signalRef.TrackCircuitList[element.TCSectionIndex].SignalReleasePending)
+                        return true;
+
+                if (fullRoute || hasFixedRoute)
+                    return false;
+            }
+
+            // With no complete route, follow the aligned tracks up to the next protecting signal.
+            int sectionIndex = TCNextTC > 0 ? TCNextTC : TCReference;
+            int sectionDirection = TCNextTC > 0 ? TCNextDirection : TCDirection;
+            bool recentlyCleared = false;
+            var sections = signalRef.TrackCircuitList;
+            for (int checkedSections = 0; sectionIndex > 0 && sectionIndex < sections.Count && checkedSections < sections.Count; checkedSections++)
+            {
+                var section = sections[sectionIndex];
+                if (section.CircuitState.HasTrainsOccupying())
+                    return false;
+                recentlyCleared |= section.SignalReleasePending;
+                if (section.EndSignals[sectionDirection] != null || section.CircuitType == TrackCircuitSection.TrackCircuitType.EndOfTrack)
+                    break;
+
+                var next = section.ActivePins[sectionDirection, 0];
+                if (next.Link < 0)
+                    next = section.ActivePins[sectionDirection, 1];
+                sectionIndex = next.Link;
+                sectionDirection = next.Direction;
+            }
+
+            return recentlyCleared;
         }
 
         /// <summary>
@@ -2529,8 +2598,7 @@ namespace Orts.Simulation.Signalling
 
             // derive signal state
 
-            StateUpdate();
-            MstsSignalAspect signalState = this_sig_lr(MstsSignalFunction.NORMAL);
+            MstsSignalAspect signalState = UpdateSignalHeads();
 
             float lengthReserved = 0.0f;
 
