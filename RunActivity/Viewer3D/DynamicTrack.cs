@@ -617,6 +617,42 @@ namespace Orts.Viewer3D
         /// TrProfile constructor (default - builds from self-contained data)
         /// <param name="viewer">Viewer.</param>
         /// </summary>
+        /// 
+
+        public CustomGLBTrackMesh GLBMesh;
+
+        public TrProfile(Viewer viewer, CustomGLBTrackMesh mesh)
+        {
+            GLBMesh = mesh;
+
+            Name = "ITS Broad Gauge Track";
+            TrackGaugeM = 1.676f;
+
+            ElevationType = SuperElevationMethod.Outside;
+            LODMethod = LODMethods.CompleteReplacement;
+
+            ChordSpan = 1.0f;
+            PitchControl = PitchControls.ChordLength;
+            PitchControlScalar = 5.0f;
+
+            string texPath = Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory,
+                "Content", "Tracks", "ITS-Track-BG.dds");
+
+            if (!File.Exists(texPath))
+                texPath = Path.ChangeExtension(texPath, ".png");
+
+            var lod = new LOD(600f);
+            var item = new LODItem("BroadGaugeGLB");
+
+            item.LODMaterial = viewer.MaterialManager.Load(
+                "Scenery",
+                File.Exists(texPath) ? texPath : null,
+                (int)SceneryMaterialOptions.Diffuse);
+
+            lod.LODItems.Add(item);
+            LODs.Add(lod);
+        }
         public TrProfile(Viewer viewer)
         {
             // Default TrProfile constructor

@@ -1034,6 +1034,7 @@ namespace Orts.Viewer3D.RollingStock
 
                         }
                         // Forcing rotation of freight shape
+                        freightAnim.FreightShape.CabLights = TrainCarShape.CabLights;
                         freightAnim.FreightShape.PrepareFrame(frame, elapsedTime);
                     }
                 }

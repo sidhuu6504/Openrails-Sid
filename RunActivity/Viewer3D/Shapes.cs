@@ -165,6 +165,43 @@ namespace Orts.Viewer3D
             return Shapes[path];
         }
 
+        private TrProfile BroadGaugeProfile;
+
+        public TrProfile GetBroadGaugeProfile(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+                return null;
+
+            string name = Path.GetFileName(
+                path.Split('\0')[0]).ToLowerInvariant();
+
+            if (name.Contains("pnt") ||
+                name.Contains("swt") ||
+                name.Contains("xover") ||
+                name.Contains("slip"))
+                return null;
+
+            bool curve = Regex.IsMatch(name,
+                @"a(\d)t(?:c)?(\d+(?:\.\d+)?)r(\d+(?:\.\d+)?)d");
+
+            bool straight = name.Contains("str") ||
+                            name.Contains("acleantrack");
+
+            if (!curve && !straight)
+                return null;
+
+            EnsureGLBTrackLoaded();
+
+            if (GlobalGLBTrackMesh == null)
+                return null;
+
+            if (BroadGaugeProfile == null)
+                BroadGaugeProfile =
+                    new TrProfile(Viewer, GlobalGLBTrackMesh);
+
+            return BroadGaugeProfile;
+        }
+
         private void EnsureGLBTrackLoaded()
         {
             if (!GlobalGLBLoadAttempted)
@@ -367,6 +404,7 @@ namespace Orts.Viewer3D
     /// </summary>
     public class PoseableShape : StaticShape
     {
+        internal CabLightDraw CabLights;
         protected static Dictionary<string, bool> SeenShapeAnimationError = new Dictionary<string, bool>();
 
         public Matrix[] XNAMatrices = new Matrix[0];  // the positions of the subobjects
@@ -410,12 +448,12 @@ namespace Orts.Viewer3D
 
         public override void PrepareFrame(RenderFrame frame, ElapsedTime elapsedTime)
         {
-            SharedShape.PrepareFrame(frame, Location, XNAMatrices, Flags);
+            ConditionallyPrepareFrame(frame, elapsedTime);
         }
 
         public void ConditionallyPrepareFrame(RenderFrame frame, ElapsedTime elapsedTime, bool[] matrixVisible = null)
         {
-            SharedShape.PrepareFrame(frame, Location, XNAMatrices, Flags, matrixVisible);
+            SharedShape.PrepareLitFrame(frame, Location, XNAMatrices, null, Flags, matrixVisible, CabLights);
         }
 
         /// <summary>
@@ -545,7 +583,7 @@ namespace Orts.Viewer3D
                 for (var matrix = 0; matrix < SharedShape.Matrices.Length; ++matrix)
                     AnimateMatrix(matrix, AnimationKey);
             }
-            SharedShape.PrepareFrame(frame, Location, XNAMatrices, Flags);
+            base.PrepareFrame(frame, elapsedTime);
         }
     }
 
@@ -2209,7 +2247,7 @@ namespace Orts.Viewer3D
         // =======================================================================
         // TRUE PLANE CLIPPING HELPER (Sutherland-Hodgman Triangle Slicer)
         // =======================================================================
-        private static List<VertexPositionNormalTexture> ClipTriangleZ(
+        internal static List<VertexPositionNormalTexture> ClipTriangleZ(
             VertexPositionNormalTexture v1,
             VertexPositionNormalTexture v2,
             VertexPositionNormalTexture v3,
@@ -2883,6 +2921,12 @@ namespace Orts.Viewer3D
 
         public void PrepareFrame(RenderFrame frame, WorldPosition location, Matrix[] animatedXNAMatrices, bool[] subObjVisible, ShapeFlags flags, bool[] matrixVisible = null)
         {
+            PrepareLitFrame(frame, location, animatedXNAMatrices, subObjVisible, flags, matrixVisible, null);
+        }
+
+        internal void PrepareLitFrame(RenderFrame frame, WorldPosition location, Matrix[] animatedXNAMatrices,
+            bool[] subObjVisible, ShapeFlags flags, bool[] matrixVisible, CabLightDraw lamps)
+        {
             var lodBias = ((float)Viewer.Settings.LODBias / 100 + 1);
 
             // Locate relative to the camera
@@ -2894,6 +2938,8 @@ namespace Orts.Viewer3D
             var xnaDTileTranslation = location.XNAMatrix;
             xnaDTileTranslation.M41 += dTileX * 2048;
             xnaDTileTranslation.M43 -= dTileZ * 2048;
+            var rain = (flags & ShapeFlags.Interior) != 0 && frame.ActiveCabRain?.HasVisibleWater == true
+                ? new CabRain.DrawState(frame.ActiveCabRain, xnaDTileTranslation) : null;
 
             foreach (var lodControl in LodControls)
             {
@@ -2946,7 +2992,7 @@ namespace Orts.Viewer3D
                             StoredResultMatrixes[shapePrimitive.HierarchyIndex] = xnaMatrix;
 
                         var interior = (flags & ShapeFlags.Interior) != 0;
-                        frame.AddAutoPrimitive(mstsLocation, distanceDetail.ViewSphereRadius, distanceDetail.ViewingDistance * lodBias, shapePrimitive.Material, shapePrimitive, interior ? RenderPrimitiveGroup.Interior : RenderPrimitiveGroup.World, ref xnaMatrix, flags);
+                        frame.AddAutoPrimitive(mstsLocation, distanceDetail.ViewSphereRadius, distanceDetail.ViewingDistance * lodBias, shapePrimitive.Material, shapePrimitive, interior ? RenderPrimitiveGroup.Interior : RenderPrimitiveGroup.World, ref xnaMatrix, flags, lamps, rain);
                     }
                 }
             }

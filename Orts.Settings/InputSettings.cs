@@ -94,6 +94,13 @@ namespace ORTS.Settings
             MigrateLegacyLightBinding(UserCommand.ControlPantograph3, UserCommand.ControlPantoSpark, new UserCommandKeyInput(0x19, KeyModifiers.Control));
             MigrateLegacyLightBinding(UserCommand.ControlImmediateRefill, UserCommand.ControlTorchSignal, new UserCommandKeyInput(0x14, KeyModifiers.Control));
             MigrateLegacyLightBinding(UserCommand.ControlDiscreteUnload, UserCommand.ControlDepartureSignal, new UserCommandKeyInput(0x14, KeyModifiers.Shift));
+            MigrateLegacyLightBinding(UserCommand.ControlBrakemanBrakeDecrease, UserCommand.ControlRearReadingLeft, new UserCommandKeyInput(0x1A, KeyModifiers.Alt));
+            MigrateLegacyLightBinding(UserCommand.ControlBrakemanBrakeIncrease, UserCommand.ControlRearReadingRight, new UserCommandKeyInput(0x1B, KeyModifiers.Alt));
+            MigrateLegacyLightBinding(UserCommand.ControlInjector2Increase, UserCommand.ControlLight, new UserCommandKeyInput(0x26));
+            MigrateLegacyLightBinding(UserCommand.ControlInjector2Decrease, UserCommand.ControlRearCabLight, new UserCommandKeyInput(0x26, KeyModifiers.Shift));
+            MigrateLegacyLightBinding(UserCommand.ControlInjector1, UserCommand.ControlInstrumentLights, new UserCommandKeyInput(0x17));
+            MigrateLegacyLightBinding(UserCommand.ControlCircuitBreakerOpeningOrder, UserCommand.ControlInstrumentLights, new UserCommandKeyInput(0x17));
+            MigrateLegacyLightBinding(UserCommand.ControlTractionCutOffRelayOpeningOrder, UserCommand.ControlInstrumentLights, new UserCommandKeyInput(0x17));
         }
 
         void MigrateLegacyLightBinding(UserCommand existingCommand, UserCommand lightCommand, UserCommandKeyInput legacyInput)
@@ -385,7 +392,7 @@ namespace ORTS.Settings
             Commands[(int)UserCommand.ControlBrakeHoseDisconnect] = new UserCommandKeyInput(0x2B, KeyModifiers.Shift);
             Commands[(int)UserCommand.ControlCabRadio] = new UserCommandKeyInput(0x13, KeyModifiers.Alt);
             Commands[(int)UserCommand.ControlCircuitBreakerClosingOrder] = new UserCommandKeyInput(0x18);
-            Commands[(int)UserCommand.ControlCircuitBreakerOpeningOrder] = new UserCommandKeyInput(0x17);
+            Commands[(int)UserCommand.ControlCircuitBreakerOpeningOrder] = new UserCommandKeyInput(0x17, KeyModifiers.Control);
             Commands[(int)UserCommand.ControlCircuitBreakerClosingAuthorization] = new UserCommandKeyInput(0x18, KeyModifiers.Shift);
             Commands[(int)UserCommand.ControlCylinderCocks] = new UserCommandKeyInput(0x2E);
             Commands[(int)UserCommand.ControlLargeEjectorIncrease] = new UserCommandKeyInput(0x24, KeyModifiers.Control);
@@ -409,8 +416,8 @@ namespace ORTS.Settings
             Commands[(int)UserCommand.ControlEOTEmergencyBrake] = new UserCommandKeyInput(0x0E, KeyModifiers.Control);
             Commands[(int)UserCommand.ControlEngineBrakeDecrease] = new UserCommandKeyInput(0x1A);
             Commands[(int)UserCommand.ControlEngineBrakeIncrease] = new UserCommandKeyInput(0x1B);
-            Commands[(int)UserCommand.ControlBrakemanBrakeDecrease] = new UserCommandKeyInput(0x1A, KeyModifiers.Alt);
-            Commands[(int)UserCommand.ControlBrakemanBrakeIncrease] = new UserCommandKeyInput(0x1B, KeyModifiers.Alt);
+            Commands[(int)UserCommand.ControlBrakemanBrakeDecrease] = new UserCommandKeyInput(0x33, KeyModifiers.Alt);
+            Commands[(int)UserCommand.ControlBrakemanBrakeIncrease] = new UserCommandKeyInput(0x34, KeyModifiers.Alt);
             Commands[(int)UserCommand.ControlFireboxClose] = new UserCommandKeyInput(0x21, KeyModifiers.Shift);
             Commands[(int)UserCommand.ControlFireboxOpen] = new UserCommandKeyInput(0x21, KeyModifiers.Alt);
             Commands[(int)UserCommand.ControlFireShovelFull] = new UserCommandKeyInput(0x13, KeyModifiers.Control | KeyModifiers.Alt);
@@ -431,14 +438,20 @@ namespace ORTS.Settings
             Commands[(int)UserCommand.ControlHorn] = new UserCommandKeyInput(0x39);
             Commands[(int)UserCommand.ControlImmediateRefill] = new UserCommandKeyInput(0x14, KeyModifiers.Control | KeyModifiers.Alt);
             Commands[(int)UserCommand.ControlInitializeBrakes] = new UserCommandKeyInput(0x35, KeyModifiers.Shift);
-            Commands[(int)UserCommand.ControlInjector1] = new UserCommandKeyInput(0x17);
+            Commands[(int)UserCommand.ControlInjector1] = new UserCommandKeyInput(0x17, KeyModifiers.Alt);
             Commands[(int)UserCommand.ControlInjector1Decrease] = new UserCommandKeyInput(0x25, KeyModifiers.Shift);
             Commands[(int)UserCommand.ControlInjector1Increase] = new UserCommandKeyInput(0x25);
             Commands[(int)UserCommand.ControlInjector2] = new UserCommandKeyInput(0x18);
-            Commands[(int)UserCommand.ControlInjector2Decrease] = new UserCommandKeyInput(0x26, KeyModifiers.Shift);
-            Commands[(int)UserCommand.ControlInjector2Increase] = new UserCommandKeyInput(0x26);
+            Commands[(int)UserCommand.ControlInjector2Decrease] = new UserCommandKeyInput(0x26, KeyModifiers.Shift | KeyModifiers.Alt);
+            Commands[(int)UserCommand.ControlInjector2Increase] = new UserCommandKeyInput(0x26, KeyModifiers.Alt);
             Commands[(int)UserCommand.ControlBlowdownValve] = new UserCommandKeyInput(0x2E, KeyModifiers.Shift);
             Commands[(int)UserCommand.ControlLight] = new UserCommandKeyInput(0x26);
+            Commands[(int)UserCommand.ControlRearCabLight] = new UserCommandKeyInput(0x26, KeyModifiers.Shift);
+            Commands[(int)UserCommand.ControlFrontReadingLeft] = new UserCommandKeyInput(0x1A, KeyModifiers.Control);
+            Commands[(int)UserCommand.ControlFrontReadingRight] = new UserCommandKeyInput(0x1B, KeyModifiers.Control);
+            Commands[(int)UserCommand.ControlRearReadingLeft] = new UserCommandKeyInput(0x1A, KeyModifiers.Alt);
+            Commands[(int)UserCommand.ControlRearReadingRight] = new UserCommandKeyInput(0x1B, KeyModifiers.Alt);
+            Commands[(int)UserCommand.ControlInstrumentLights] = new UserCommandKeyInput(0x17);
             Commands[(int)UserCommand.ControlMasterKey] = new UserCommandKeyInput(0x1C);
             Commands[(int)UserCommand.ControlMirror] = new UserCommandKeyInput(0x2F, KeyModifiers.Shift);
             Commands[(int)UserCommand.ControlPantograph1] = new UserCommandKeyInput(0x19);
@@ -460,7 +473,7 @@ namespace ORTS.Settings
             Commands[(int)UserCommand.ControlThrottleIncrease] = new UserCommandKeyInput(0x20);
             Commands[(int)UserCommand.ControlThrottleZero] = new UserCommandKeyInput(0x1E, KeyModifiers.Control);
             Commands[(int)UserCommand.ControlTractionCutOffRelayClosingOrder] = new UserCommandKeyInput(0x18);
-            Commands[(int)UserCommand.ControlTractionCutOffRelayOpeningOrder] = new UserCommandKeyInput(0x17);
+            Commands[(int)UserCommand.ControlTractionCutOffRelayOpeningOrder] = new UserCommandKeyInput(0x17, KeyModifiers.Control | KeyModifiers.Shift);
             Commands[(int)UserCommand.ControlTractionCutOffRelayClosingAuthorization] = new UserCommandKeyInput(0x18, KeyModifiers.Shift);
             Commands[(int)UserCommand.ControlTrainBrakeDecrease] = new UserCommandKeyInput(0x27);
             Commands[(int)UserCommand.ControlTrainBrakeIncrease] = new UserCommandKeyInput(0x28);

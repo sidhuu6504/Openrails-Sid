@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -122,6 +122,7 @@ namespace Orts.Viewer3D
         public Matrix XNAMatrix;
         public ShapeFlags Flags;
         public object ItemData;
+        internal CabRain.DrawState RainDraw;
 
         public RenderItem(Material material, RenderPrimitive renderPrimitive, ref Matrix xnaMatrix, ShapeFlags flags, object itemData = null)
         {
@@ -130,6 +131,7 @@ namespace Orts.Viewer3D
             XNAMatrix = xnaMatrix;
             Flags = flags;
             ItemData = itemData;
+            RainDraw = null;
         }
 
         public class Comparer : IComparer<RenderItem>
@@ -273,6 +275,9 @@ namespace Orts.Viewer3D
         Vector3[] ShadowMapCenter;
 
         internal RenderTarget2D RenderSurface;
+        RenderTarget2D CabRainSceneTarget;
+        SpriteBatch CabRainSceneCopy;
+        internal CabRain ActiveCabRain;
         SpriteBatchMaterial RenderSurfaceMaterial;
         PostProcessor PostProcessor;
 
@@ -363,6 +368,7 @@ namespace Orts.Viewer3D
 
         public void Clear()
         {
+            ActiveCabRain = null;
             PantographSparkLights.Clear();
             fogLights.Clear();
             fogLightDensity = 0f;
@@ -512,12 +518,12 @@ namespace Orts.Viewer3D
         }
 
         [CallOnThread("Updater")]
-        public void AddAutoPrimitive(Vector3 mstsLocation, float objectRadius, float objectViewingDistance, Material material, RenderPrimitive primitive, RenderPrimitiveGroup group, ref Matrix xnaMatrix, ShapeFlags flags)
+        public void AddAutoPrimitive(Vector3 mstsLocation, float objectRadius, float objectViewingDistance, Material material, RenderPrimitive primitive, RenderPrimitiveGroup group, ref Matrix xnaMatrix, ShapeFlags flags, object itemData = null, CabRain.DrawState rain = null)
         {
             if (float.IsPositiveInfinity(objectViewingDistance) || (Camera != null && Camera.InRange(mstsLocation, objectRadius, objectViewingDistance)))
             {
                 if (Camera != null && Camera.InFov(mstsLocation, objectRadius))
-                    AddPrimitive(material, primitive, group, ref xnaMatrix, flags);
+                    AddPrimitive(material, primitive, group, ref xnaMatrix, flags, itemData, rain);
             }
 
             if (Game.Settings.DynamicShadows && (RenderProcess.ShadowMapCount > 0) && ((flags & ShapeFlags.ShadowCaster) != 0))
@@ -543,7 +549,7 @@ namespace Orts.Viewer3D
         }
 
         [CallOnThread("Updater")]
-        public void AddPrimitive(Material material, RenderPrimitive primitive, RenderPrimitiveGroup group, ref Matrix xnaMatrix, ShapeFlags flags, object itemData)
+        public void AddPrimitive(Material material, RenderPrimitive primitive, RenderPrimitiveGroup group, ref Matrix xnaMatrix, ShapeFlags flags, object itemData, CabRain.DrawState rain = null)
         {
             var getBlending = material.GetBlending();
             var blending = getBlending && material is SceneryMaterial ? PrimitiveBlendedScenery : getBlending ? PrimitiveBlended : PrimitiveNotBlended;
@@ -559,7 +565,7 @@ namespace Orts.Viewer3D
                     items = new RenderItemCollection();
                     sequence.Add(sortingMaterial, items);
                 }
-                items.Add(new RenderItem(material, primitive, ref xnaMatrix, flags, itemData));
+                items.Add(new RenderItem(material, primitive, ref xnaMatrix, flags, itemData) { RainDraw = rain });
             }
             if (((flags & ShapeFlags.AutoZBias) != 0) && (primitive.ZBias == 0))
                 primitive.ZBias = 1;
@@ -764,15 +770,78 @@ namespace Orts.Viewer3D
             }
         }
 
+        // Copy before InteriorOpaque. RenderSurface already uses PreserveContents,
+        // so switching away retains its color and depth for the subsequent cab draws.
+        // The snapshot has no cab/UI in it and is never sampled while being written.
+        void CaptureCabRainScene(GraphicsDevice graphicsDevice)
+        {
+            var rain = ActiveCabRain;
+            if (rain == null || !rain.HasVisibleWater
+                || SceneryShader?.Parameters["CabRainSceneAvailable"] == null)
+                return;
+
+            var targets = graphicsDevice.GetRenderTargets();
+            if (targets.Length != 1 || !ReferenceEquals(targets[0].RenderTarget, RenderSurface)) return;
+            if (CabRainSceneTarget == null || CabRainSceneTarget.IsDisposed
+                || CabRainSceneTarget.Width != RenderSurface.Width || CabRainSceneTarget.Height != RenderSurface.Height)
+            {
+                SceneryShader.Parameters["CabRainSceneTexture"]?.SetValue((Texture2D)null);
+                for (int slot = 0; slot < 16; slot++)
+                    if (ReferenceEquals(graphicsDevice.Textures[slot], CabRainSceneTarget)) graphicsDevice.Textures[slot] = null;
+                CabRainSceneTarget?.Dispose();
+                CabRainSceneTarget = new RenderTarget2D(graphicsDevice, RenderSurface.Width, RenderSurface.Height,
+                    false, RenderSurface.Format, DepthFormat.None, 0, RenderTargetUsage.DiscardContents);
+            }
+            if (CabRainSceneCopy == null) CabRainSceneCopy = new SpriteBatch(graphicsDevice);
+            var viewport = graphicsDevice.Viewport;
+            var blend = graphicsDevice.BlendState;
+            var depth = graphicsDevice.DepthStencilState;
+            var rasterizer = graphicsDevice.RasterizerState;
+            var sampler = graphicsDevice.SamplerStates[0];
+            var texture = graphicsDevice.Textures[0];
+            SceneryShader.Parameters["CabRainSceneAvailable"].SetValue(0f);
+            SceneryShader.Parameters["CabRainSceneTexture"]?.SetValue((Texture2D)null);
+            for (int slot = 0; slot < 16; slot++)
+                if (ReferenceEquals(graphicsDevice.Textures[slot], CabRainSceneTarget)) graphicsDevice.Textures[slot] = null;
+            try
+            {
+                graphicsDevice.SetRenderTarget(CabRainSceneTarget);
+                CabRainSceneCopy.Begin(SpriteSortMode.Immediate, BlendState.Opaque, SamplerState.LinearClamp,
+                    DepthStencilState.None, RasterizerState.CullNone);
+                CabRainSceneCopy.Draw(RenderSurface, new Rectangle(0, 0, CabRainSceneTarget.Width, CabRainSceneTarget.Height), Color.White);
+                CabRainSceneCopy.End();
+            }
+            finally
+            {
+                // SpriteBatch sampled RenderSurface; unbind it before restoring it as output.
+                for (int slot = 0; slot < 16; slot++)
+                    if (ReferenceEquals(graphicsDevice.Textures[slot], RenderSurface)) graphicsDevice.Textures[slot] = null;
+                graphicsDevice.SetRenderTargets(targets);
+                graphicsDevice.Viewport = viewport;
+                graphicsDevice.BlendState = blend;
+                graphicsDevice.DepthStencilState = depth;
+                graphicsDevice.RasterizerState = rasterizer;
+                graphicsDevice.SamplerStates[0] = sampler;
+                graphicsDevice.Textures[0] = texture;
+            }
+            SceneryShader.Parameters["CabRainSceneTexture"].SetValue(CabRainSceneTarget);
+            SceneryShader.Parameters["CabRainSceneInvSize"].SetValue(new Vector2(1f / CabRainSceneTarget.Width, 1f / CabRainSceneTarget.Height));
+            SceneryShader.Parameters["CabRainSceneAvailable"].SetValue(1f);
+        }
+
+
         void DrawSequences(GraphicsDevice graphicsDevice, bool logging)
         {
             if (Game.Settings.DynamicShadows && (RenderProcess.ShadowMapCount > 0) && SceneryShader != null)
                 SceneryShader.SetShadowMap(ShadowMapLightViewProjShadowProj, ShadowMap, RenderProcess.ShadowMapLimit);
 
+            SceneryShader?.Parameters["CabRainSceneAvailable"]?.SetValue(0f);
             var renderItems = RenderItemsSequence;
             renderItems.Clear();
             for (var i = 0; i < (int)RenderPrimitiveSequence.Sentinel; i++)
             {
+                if (i == (int)RenderPrimitiveSequence.InteriorOpaque)
+                    CaptureCabRainScene(graphicsDevice);
                 if (i == (int)RenderPrimitiveSequence.Lights && HasFogLightScattering && fogLights.Count > 0)
                     fogLightRenderer.Draw(fogLights, fogLightDensity, XNACameraView, XNACameraProjection,
                         XNACameraLocation, Camera.NearPlane);

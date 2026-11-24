@@ -263,6 +263,7 @@ namespace Orts.Viewer3D
         public readonly PopupWindowShader PopupWindowShader;
         public readonly PrecipitationShader PrecipitationShader;
         public readonly SceneryShader SceneryShader;
+        internal readonly CabInteriorLightShader CabInteriorLights;
         public readonly ShadowMapShader ShadowMapShader;
         public readonly SkyShader SkyShader;
         public readonly DebugShader DebugShader;
@@ -285,6 +286,7 @@ namespace Orts.Viewer3D
             PopupWindowShader = new PopupWindowShader(viewer, viewer.RenderProcess.GraphicsDevice);
             PrecipitationShader = new PrecipitationShader(viewer.RenderProcess.GraphicsDevice);
             SceneryShader = new SceneryShader(viewer.RenderProcess.GraphicsDevice);
+            CabInteriorLights = new CabInteriorLightShader(viewer.RenderProcess.GraphicsDevice);
             var microtexPath = viewer.Simulator.RoutePath + @"\TERRTEX\microtex";
             try
             {
@@ -1045,15 +1047,25 @@ namespace Orts.Viewer3D
                     shader.SetMatrix(item.XNAMatrix, ref XNAViewMatrix, ref XNAProjectionMatrix);
                     shader.ZBias = item.RenderPrimitive.ZBias;
                     shader.SetSignalCastReceiver(item.Flags);
+                    shader.Parameters["CabRainPaneCount"]?.SetValue(0);
+                    if (item.RainDraw is CabRain.DrawState rain && GetBlending() && !graphicsDevice.DepthStencilState.DepthBufferWriteEnable)
+                        rain.Rain.Bind(shader, graphicsDevice, TexturePath, rain.CabWorld);
                     ShaderPasses.Current.Apply();
 
                     // SamplerStates can only be set after the ShaderPasses.Current.Apply().
                     graphicsDevice.SamplerStates[0] = GetShadowTextureAddressMode();
 
                     item.RenderPrimitive.Draw(graphicsDevice);
+                    if (item.ItemData is CabLightDraw lamps)
+                    {
+                        float cutoff = GetBlending() ? 250f / 255 : (Options & SceneryMaterialOptions.AlphaTest) != 0 ? 200f / 255 : -1;
+                        Viewer.MaterialManager.CabInteriorLights.Draw(lamps, item, ref XNAViewMatrix, ref XNAProjectionMatrix,
+                            Texture == SharedMaterialManager.MissingTexture ? NightTexture ?? Texture : Texture, cutoff, graphicsDevice.SamplerStates[0]);
+                    }
                 }
             }
             shader.SetSignalCastReceiver(ShapeFlags.None);
+            shader.Parameters["CabRainPaneCount"]?.SetValue(0);
         }
 
         public override void ResetState(GraphicsDevice graphicsDevice)

@@ -1315,16 +1315,20 @@ namespace Orts.Common
     {
         public static MSTSLocomotive Receiver { get; set; }
 
-        public ToggleCabLightCommand(CommandLog log)
+        [System.Runtime.Serialization.OptionalField]
+        readonly CabLamp lamp;
+
+        public ToggleCabLightCommand(CommandLog log, CabLamp lamp = 0)
             : base(log)
         {
+            this.lamp = lamp;
             Redo();
         }
 
         public override void Redo()
         {
-            Receiver.ToggleCabLight();
-            // Report();
+            if (lamp == 0) Receiver.ToggleCabLight(); // Cab switch, or replay from an older version.
+            else Receiver.ToggleCabLight(lamp);
         }
 
         public override string ToString()

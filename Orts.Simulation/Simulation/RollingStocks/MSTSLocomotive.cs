@@ -82,6 +82,13 @@ namespace Orts.Simulation.RollingStocks
         Void = 2
     }
 
+    [Flags]
+    public enum CabLamp : byte
+    {
+        Front = 1, Rear = 2, FrontLeft = 4, FrontRight = 8,
+        RearLeft = 16, RearRight = 32, Instruments = 64
+    }
+
     /// <summary>
     /// Adds Throttle, Direction, Horn, Sander and Wiper control
     /// to the basic TrainCar.
@@ -341,7 +348,8 @@ namespace Orts.Simulation.RollingStocks
         public bool CompressorIsMechanical = false;
         public float AverageForceN;
         public float PowerOnDelayS;
-        public bool CabLightOn;
+        public CabLamp CabLamps { get; private set; }
+        public bool CabLightOn => (CabLamps & (UsingRearCab ? CabLamp.Rear : CabLamp.Front)) != 0;
         public bool ShowCab = true;
         public bool MilepostUnitsMetric;
         public int DPUnitID;
@@ -1658,7 +1666,8 @@ namespace Orts.Simulation.RollingStocks
             outf.Write(VacuumExhausterIsOn);
             outf.Write(TrainBrakePipeLeakPSIorInHgpS);
             outf.Write(AverageForceN);
-            outf.Write(CabLightOn);
+            // Keep the original single-byte slot. The high bit distinguishes the mask from legacy booleans.
+            outf.Write((byte)(CabLamps == 0 ? 0 : 0x80 | (byte)CabLamps));
             outf.Write(UsingRearCab);
             outf.Write(CalculatedCarHeaterSteamUsageLBpS);
             ControllerFactory.Save(ThrottleController, outf);
@@ -1711,8 +1720,10 @@ namespace Orts.Simulation.RollingStocks
             VacuumExhausterIsOn = inf.ReadBoolean();
             TrainBrakePipeLeakPSIorInHgpS = inf.ReadSingle();
             AverageForceN = inf.ReadSingle();
-            CabLightOn = inf.ReadBoolean();
+            byte savedLamps = inf.ReadByte();
             UsingRearCab = inf.ReadBoolean();
+            CabLamps = (savedLamps & 0x80) != 0 ? (CabLamp)(savedLamps & 0x7f) :
+                savedLamps == 0 ? 0 : UsingRearCab ? CabLamp.Rear : CabLamp.Front;
             CalculatedCarHeaterSteamUsageLBpS = inf.ReadSingle();
             ControllerFactory.Restore(ThrottleController, inf);
             ControllerFactory.Restore(TrainBrakeController, inf);
@@ -5405,12 +5416,14 @@ namespace Orts.Simulation.RollingStocks
 
         public void ToggleCabLight()
         {
-            if (this is MSTSSteamLocomotive)
-                return;
+            ToggleCabLight(UsingRearCab ? CabLamp.Rear : CabLamp.Front);
+        }
 
-            CabLightOn = !CabLightOn;
+        public void ToggleCabLight(CabLamp lamp)
+        {
+            CabLamps ^= lamp;
             SignalEvent(Event.CabLightSwitchToggle);
-            Simulator.Confirmer.Confirm(CabControl.CabLight, CabLightOn ? CabSetting.On : CabSetting.Off);
+            Simulator.Confirmer.Confirm(CabControl.CabLight, (CabLamps & lamp) != 0 ? CabSetting.On : CabSetting.Off);
         }
 
         public void ToggleCabRadio(bool newState)

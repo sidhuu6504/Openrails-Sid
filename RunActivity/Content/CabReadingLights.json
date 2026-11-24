@@ -1,0 +1,35 @@
+{
+  "_Guide": [
+    "Copy a Locomotives entry for each new layout. Match lists exact TRAINSET folder names.",
+    "Measure from the locomotive origin in metres for both ends. MSTS = [right, up, towards Cab 1]. Blender = [right, towards Cab 1, up].",
+    "Position is the bulb. AimAt is a point on the desk. Omit AimAt for a point light.",
+    "Color = RGB (0-255). Intensity = brightness. Radius = reach in metres. Angle = full spot angle in degrees.",
+    "Bounds are two opposite inside corners of the cab. Light is clipped at these walls. Omit Bounds to derive them automatically.",
+    "To add panel lights, duplicate Instruments entries, set their Position and raise Intensity above zero. I switches both sets together."
+  ],
+  "Locomotives": [
+    {
+      "Name": "WAP-7",
+      "Match": ["KRG_WAP7", "BGPro_WAP7_n"],
+      "Coordinates": "MSTS",
+      "Cab1": {
+        "Bounds": [[-1.51, 1.42, 6.70], [1.51, 4.04, 9.85]],
+        "CabLight": { "Position": [0.01, 3.89, 8.02], "Color": [255, 255, 255], "Intensity": 1.25, "Radius": 3.0 },
+        "Left":  { "Position": [-0.60, 3.59, 8.76], "AimAt": [-0.60, 2.55, 9.03], "Color": [255, 218, 174], "Intensity": 1.7, "Radius": 1.65, "Angle": 46 },
+        "Right": { "Position": [0.60, 3.59, 8.76], "AimAt": [0.60, 2.55, 9.03], "Color": [255, 218, 174], "Intensity": 1.7, "Radius": 1.65, "Angle": 46 },
+        "Instruments": [
+          { "Position": [0, 0, 0], "Color": [255, 225, 185], "Intensity": 0, "Radius": 0.30 }
+        ]
+      },
+      "Cab2": {
+        "Bounds": [[-1.51, 1.42, -9.85], [1.51, 4.04, -6.70]],
+        "CabLight": { "Position": [0.01, 3.89, -8.02], "Color": [255, 255, 255], "Intensity": 1.25, "Radius": 3.0 },
+        "Left":  { "Position": [0.60, 3.59, -8.76], "AimAt": [0.60, 2.55, -9.03], "Color": [255, 218, 174], "Intensity": 1.7, "Radius": 1.65, "Angle": 46 },
+        "Right": { "Position": [-0.60, 3.59, -8.76], "AimAt": [-0.60, 2.55, -9.03], "Color": [255, 218, 174], "Intensity": 1.7, "Radius": 1.65, "Angle": 46 },
+        "Instruments": [
+          { "Position": [0, 0, 0], "Color": [255, 225, 185], "Intensity": 0, "Radius": 0.30 }
+        ]
+      }
+    }
+  ]
+}

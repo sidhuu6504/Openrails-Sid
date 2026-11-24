@@ -122,8 +122,9 @@ namespace Orts.Viewer3D.WebServices.SwitchPanel
         {
             MSTSLocomotive locomotive = Viewer.PlayerLocomotive as MSTSLocomotive;
 
-            switchOnPanelStatus.Color = locomotive.CabLightOn ? "lightyellow" : "";
-            switchOnPanelStatus.Status = locomotive.CabLightOn ? Viewer.Catalog.GetString("On") : Viewer.Catalog.GetString("Off");
+            bool on = (locomotive.CabLamps & CabLamp.Front) != 0;
+            switchOnPanelStatus.Color = on ? "lightyellow" : "";
+            switchOnPanelStatus.Status = on ? Viewer.Catalog.GetString("On") : Viewer.Catalog.GetString("Off");
         }
 
         private static void getStatusControlDirection(ref SwitchOnPanelStatus switchOnPanelStatus)

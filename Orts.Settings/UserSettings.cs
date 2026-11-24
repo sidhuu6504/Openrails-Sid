@@ -264,9 +264,10 @@ namespace ORTS.Settings
         public int PerformanceTunerTarget { get; set; }
 
         // Experimental settings:
-        [Default(0)]
+        [Default(true)]
         public bool LegacySuperElevation { get; set; }
-        [Default(1435)]
+
+        [Default(1676)]
         public int SuperElevationGauge { get; set; }
         [Default(0)]
         public int LODBias { get; set; }

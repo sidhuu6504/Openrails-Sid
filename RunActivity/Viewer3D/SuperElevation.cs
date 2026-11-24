@@ -91,13 +91,18 @@ namespace Orts.Viewer3D
             float rollOffsetM = 0.0f;
 
             // Determine the track profile to use for this section based on the shape file
-            int trpIndex = DynamicTrackViewer.GetBestTrackProfile(viewer, shapeFilePath);
+            TrProfile trProfile = viewer.ShapeManager.GetBroadGaugeProfile(shapeFilePath);
 
-            TrProfile trProfile = null;
-            // If a track profile is found (index exists), continue processing
-            if (trpIndex >= 0 && trpIndex < viewer.TRPs.Count)
+            // Fall back to the original track-profile selection when no GLB replacement exists.
+            if (trProfile == null)
             {
-                trProfile = viewer.TRPs[trpIndex].TrackProfile;
+                int trpIndex = DynamicTrackViewer.GetBestTrackProfile(viewer, shapeFilePath);
+                if (trpIndex >= 0 && trpIndex < viewer.TRPs.Count)
+                    trProfile = viewer.TRPs[trpIndex].TrackProfile;
+            }
+
+            if (trProfile != null)
+            {
 
                 // If this track profile has superelevation disabled, don't bother rendering anything
                 if (trProfile.ElevationType == TrProfile.SuperElevationMethod.None)
@@ -560,7 +565,7 @@ namespace Orts.Viewer3D
                 {
                     // FUTURE: Allow dynamic track to use track profiles other than the 0th one
                     TrProfile trProfile = viewer.TRPs[0].TrackProfile;
-                    
+
                     // Superelevation is enabled, generate track section with superelevation
                     if (viewer.Simulator.UseSuperElevation)
                     {
@@ -627,7 +632,8 @@ namespace Orts.Viewer3D
         public SuperElevationPrimitive(Viewer viewer, WorldPosition worldPosition, WorldPosition endPosition, float radius,
             float angle, TrProfile trProfile = null, Interpolator elevs = null, float rollOffset = 0, bool reversed = false)
             : base()
-        {Reversed = reversed;
+        {
+            Reversed = reversed;
 
             // Set up orientation matrix, which describes the initial heading of the section in local coordinates
             Orientation = worldPosition.XNAMatrix;
@@ -686,6 +692,93 @@ namespace Orts.Viewer3D
             XNAEnd = endPosition.XNAMatrix.Translation;
         }
 
+        // Build the existing 5 m broad-gauge GLB mesh along the section,
+        // sampling the simulator's cant table at each vertex.
+        private ShapePrimitive BuildGLBSuperelevation(Viewer viewer, int iLOD, int iLODItem)
+        {
+            var mesh = TrProfile.GLBMesh;
+            var vertices = new List<VertexPositionNormalTexture>();
+            var indices = new List<int>();
+
+            bool curved = DTrackData.IsCurved != 0;
+            float radius = DTrackData.param2;
+            float length = curved
+                ? Math.Abs(DTrackData.param1) * radius
+                : DTrackData.param1;
+
+            const float unitLength = 5f;
+            int repeats = (int)Math.Ceiling(length / unitLength);
+
+            for (int step = 0; step < repeats; step++)
+            {
+                float start = step * unitLength;
+                float remaining = length - start;
+
+                for (int i = 0; i < mesh.Indices.Length; i += 3)
+                {
+                    var a = mesh.Vertices[mesh.Indices[i]];
+                    var b = mesh.Vertices[mesh.Indices[i + 1]];
+                    var c = mesh.Vertices[mesh.Indices[i + 2]];
+
+                    a.Position.Z = Math.Max(0f, -a.Position.Z);
+                    b.Position.Z = Math.Max(0f, -b.Position.Z);
+                    c.Position.Z = Math.Max(0f, -c.Position.Z);
+
+                    var clipped = SharedShape.ClipTriangleZ(a, b, c, remaining);
+
+                    foreach (var vertex in clipped)
+                    {
+                        var v = vertex;
+                        float distance = start + v.Position.Z;
+                        float t = MathHelper.Clamp(distance / Math.Max(length, 0.001f), 0f, 1f);
+
+                        float cant = Reversed ? -ElevAngles[1f - t] : ElevAngles[t];
+                        Matrix roll = Matrix.CreateRotationZ(cant);
+
+                        Vector3 p = new Vector3(v.Position.X, v.Position.Y, 0f);
+                        p = Vector3.Transform(p - RollOffset, roll) + RollOffset;
+
+                        Matrix displacement = Matrix.Identity;
+
+                        if (curved)
+                        {
+                            Vector3 center = radius * (DTrackData.param1 < 0
+                                ? Vector3.Left : Vector3.Right);
+                            Matrix turn = Matrix.CreateRotationY(-DTrackData.param1 * t);
+                            displacement = Matrix.CreateTranslation(-center)
+                                * turn * Matrix.CreateTranslation(center);
+                        }
+                        else
+                        {
+                            displacement.Translation = new Vector3(0f, 0f, -distance);
+                        }
+
+                        displacement *= Orientation;
+                        displacement.Left = Vector3.Normalize(Vector3.Cross(Vector3.Up, displacement.Forward));
+                        displacement.Up = Vector3.Cross(displacement.Forward, displacement.Left);
+
+                        v.Position = Vector3.Transform(p, displacement);
+                        v.Normal = Vector3.Normalize(Vector3.TransformNormal(
+                            Vector3.TransformNormal(v.Normal, roll), displacement));
+
+                        indices.Add(vertices.Count);
+                        vertices.Add(v);
+                    }
+                }
+            }
+
+            var ib = new IndexBuffer(viewer.GraphicsDevice, typeof(int),
+                indices.Count, BufferUsage.WriteOnly);
+            ib.SetData(indices.ToArray());
+
+            var lod = (LOD)TrProfile.LODs[iLOD];
+            var item = (LODItem)lod.LODItems[iLODItem];
+
+            return new ShapePrimitive(item.LODMaterial,
+                new SharedShape.VertexBufferSet(vertices.ToArray(), viewer.GraphicsDevice),
+                ib, indices.Count / 3, new[] { -1 }, 0);
+        }
+
         /// <summary>
         /// Builds a SuperElevation LOD to SuperElevationProfile specifications as one vertex buffer and one index buffer.
         /// The order in which the buffers are built reflects the nesting in the TrProfile.  The nesting order is:
@@ -697,6 +790,9 @@ namespace Orts.Viewer3D
         /// <returns>The ShapePrimitive generated fro this LOD.</returns>
         public override ShapePrimitive BuildPrimitive(Viewer viewer, int iLOD, int iLODItem)
         {
+            if (TrProfile.GLBMesh != null)
+                return BuildGLBSuperelevation(viewer, iLOD, iLODItem);
+
             // Call for track section to initialize itself
             if (DTrackData.IsCurved == 0)
                 LinearGen();
@@ -850,7 +946,7 @@ namespace Orts.Viewer3D
                 angle = -ElevAngles[1 - to];
             else
                 angle = ElevAngles[to];
-            
+
             return Matrix.CreateRotationZ(angle);
         }
     }

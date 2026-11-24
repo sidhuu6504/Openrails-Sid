@@ -46,6 +46,7 @@ namespace Orts.Viewer3D.RollingStock
     public class MSTSLocomotiveViewer : MSTSWagonViewer
     {
         MSTSLocomotive Locomotive;
+        CabLighting cabLighting;
 
         protected MSTSLocomotive MSTSLocomotive { get { return (MSTSLocomotive)Car; } }
 
@@ -193,7 +194,15 @@ namespace Orts.Viewer3D.RollingStock
             UserInputCommands.Add(UserCommand.ControlTorchSignal, new Action[] { Noop, () => new TorchSignalCommand(Viewer.Log, !Locomotive.TorchSignal) });
             UserInputCommands.Add(UserCommand.ControlDepartureSignal, new Action[] { Noop, () => new DepartureSignalCommand(Viewer.Log, !Locomotive.DepartureSignal) });
 
-            UserInputCommands.Add(UserCommand.ControlLight, new Action[] { Noop, () => new ToggleCabLightCommand(Viewer.Log) });
+            void BindCabLamp(UserCommand key, CabLamp lamp) =>
+                UserInputCommands.Add(key, new Action[] { Noop, () => new ToggleCabLightCommand(Viewer.Log, lamp) });
+            BindCabLamp(UserCommand.ControlLight, CabLamp.Front);
+            BindCabLamp(UserCommand.ControlRearCabLight, CabLamp.Rear);
+            BindCabLamp(UserCommand.ControlFrontReadingLeft, CabLamp.FrontLeft);
+            BindCabLamp(UserCommand.ControlFrontReadingRight, CabLamp.FrontRight);
+            BindCabLamp(UserCommand.ControlRearReadingLeft, CabLamp.RearLeft);
+            BindCabLamp(UserCommand.ControlRearReadingRight, CabLamp.RearRight);
+            BindCabLamp(UserCommand.ControlInstrumentLights, CabLamp.Instruments);
             UserInputCommands.Add(UserCommand.ControlRefill, new Action[] { () => StopRefillingOrUnloading(Viewer.Log), () => AttemptToRefillOrUnload() });
             UserInputCommands.Add(UserCommand.ControlDiscreteUnload, new Action[] { () => StopRefillingOrUnloading(Viewer.Log, true), () => AttemptToRefillOrUnload(true) });
             UserInputCommands.Add(UserCommand.ControlImmediateRefill, new Action[] { () => StopImmediateRefilling(Viewer.Log), () => ImmediateRefill() });
@@ -352,6 +361,7 @@ namespace Orts.Viewer3D.RollingStock
         /// </summary>
         public override void PrepareFrame(RenderFrame frame, ElapsedTime elapsedTime)
         {
+            PrepareCabLights(frame);
             if (Viewer.Camera.AttachedCar == this.MSTSWagon && Viewer.Camera.Style == Camera.Styles.ThreeDimCab)
             {
                 if (ThreeDimentionCabViewer != null)
@@ -373,6 +383,33 @@ namespace Orts.Viewer3D.RollingStock
             }
 
             base.PrepareFrame(frame, elapsedTime);
+        }
+
+        void PrepareCabLights(RenderFrame frame)
+        {
+            var cabShape = ThreeDimentionCabViewer?.TrainCarShape;
+            CabLightDraw draw = null;
+            if (Locomotive.CabLamps != 0)
+            {
+                var world = Locomotive.WorldPosition.XNAMatrix;
+                world.Translation = Viewer.Camera.XnaLocation(Locomotive.WorldPosition.WorldLocation);
+                float distance = Vector3.Distance(world.Translation, Viewer.Camera.XnaLocation(Viewer.Camera.CameraWorldLocation));
+                if (distance < 140)
+                {
+                    cabLighting ??= new CabLighting(Locomotive);
+                    cabLighting.Select(Locomotive.CabLamps);
+                    if (cabLighting.Active.Length > 0)
+                        draw = new CabLightDraw(cabLighting.Active, world, 1 - MathHelper.SmoothStep(0, 1, (distance - 90) / 50));
+                }
+            }
+            // Exterior LODs often bake the cab furnishings into the body. Illuminate the surfaces
+            // already visible through its windows; inserting the interior-view shell can protrude through the body.
+            TrainCarShape.CabLights = draw;
+            if (FreightShape != null)
+            {
+                FreightShape.CabLights = draw;
+            }
+            if (cabShape != null) cabShape.CabLights = draw;
         }
 
         internal override void LoadForPlayer()
@@ -418,6 +455,7 @@ namespace Orts.Viewer3D.RollingStock
         /// </summary>
         public override void Unload()
         {
+            ThreeDimentionCabViewer?.Rain?.Dispose();
             if (Locomotive.TrainControlSystem != null && Locomotive.TrainControlSystem.Sounds.Count > 0)
                 foreach (var script in Locomotive.TrainControlSystem.Sounds.Keys)
                 {
@@ -3384,6 +3422,7 @@ namespace Orts.Viewer3D.RollingStock
         MSTSLocomotiveViewer LocoViewer;
         private SpriteBatchMaterial _Sprite2DCabView;
         public bool[] MatrixVisible;
+        internal CabRain Rain { get; private set; }
         public ThreeDimentionCabViewer(Viewer viewer, MSTSLocomotive car, MSTSLocomotiveViewer locoViewer)
             : base(viewer, car)
         {
@@ -3394,6 +3433,11 @@ namespace Orts.Viewer3D.RollingStock
             {
                 var shapePath = car.CabView3D.ShapeFilePath;
                 TrainCarShape = new PoseableShape(viewer, shapePath + '\0' + Path.GetDirectoryName(shapePath), car.WorldPosition, ShapeFlags.ShadowCaster | ShapeFlags.Interior);
+                var folder = Path.GetDirectoryName(car.WagFilePath);
+                if (string.Equals(Path.GetFileName(folder), "OpenRails", StringComparison.OrdinalIgnoreCase))
+                    folder = Path.GetDirectoryName(folder);
+                if (string.Equals(Path.GetFileName(folder), "KRG_WAP7", StringComparison.OrdinalIgnoreCase))
+                    Rain = CabRain.Load(TrainCarShape, shapePath);
                 locoViewer.ThreeDimentionCabRenderer = new CabRenderer(viewer, car, car.CabView3D.CVFFile);
             }
             else locoViewer.ThreeDimentionCabRenderer = locoViewer._CabRenderer;
@@ -3724,7 +3768,17 @@ namespace Orts.Viewer3D.RollingStock
             }*/ //removed with 3D digits
 
             if (TrainCarShape != null)
+            {
+                if (Rain != null && ReferenceEquals(Locomotive, Viewer.PlayerLocomotive))
+                {
+                    var weather = Viewer.Simulator.Weather;
+                    Rain.Update(Viewer.Simulator.GameTime, CabRain.NormalizePrecipitation(
+                        weather.PrecipitationIntensityPPSPM2, 0, PrecipitationViewer.MaxIntensityPPSPM2,
+                        weather.PrecipitationLiquidity), Locomotive.SpeedMpS);
+                    frame.ActiveCabRain = Rain;
+                }
                 TrainCarShape.ConditionallyPrepareFrame(frame, elapsedTime, MatrixVisible);
+            }
         }
 
         internal void PrepareFrameForWindow(int windowIndex, AnimatedPartMultiState anim, ElapsedTime elapsedTime)

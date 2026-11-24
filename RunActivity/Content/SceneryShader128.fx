@@ -623,6 +623,276 @@ void _PSSceneryFade(inout float4 Color, in VERTEX_OUTPUT In)
 	Color.a *= saturate((LightVector_ZFar.w - length(In.RelPosition.xyz)) / 50);
 }
 
+int CabRainPaneCount;
+float4x4 CabRainWorldToCab;
+float4 CabRainOrigins[4];
+float4 CabRainAxesU[4];
+float4 CabRainAxesV[4];
+float4 CabRainNormals[4];
+float4 CabRainEnabled[4];
+float CabRainTime;
+float CabRainIntensity;
+float CabRainVisibilityStrength;
+float CabRainDropRecovery;
+float2 CabRainAirflow; // integrated lateral travel (m), smoothed lateral speed (m/s)
+float CabRainArrivalTime;
+float CabRainSceneAvailable;
+float2 CabRainSceneInvSize;
+texture CabRainMaskTexture;
+texture CabRainSceneTexture;
+sampler CabRainMaskSampler = sampler_state
+{
+    Texture = (CabRainMaskTexture);
+    MinFilter = Linear; MagFilter = Linear; MipFilter = None;
+    AddressU = Clamp; AddressV = Clamp;
+};
+sampler CabRainSceneSampler = sampler_state
+{
+    Texture = (CabRainSceneTexture);
+    MinFilter = Linear; MagFilter = Linear; MipFilter = None;
+    AddressU = Clamp; AddressV = Clamp;
+};
+
+// Point sampling prevents interpolating the packed timer bytes at patch edges.
+sampler CabRainAgeSampler = sampler_state
+{
+    Texture = (CabRainMaskTexture);
+    MinFilter = Point; MagFilter = Point; MipFilter = None;
+    AddressU = Clamp; AddressV = Clamp;
+};
+
+struct CabRainOptics
+{
+    float3 Color;
+    float Coverage;
+    float BaseAlpha;
+    float CombinedAlpha;
+};
+
+float CabRainHash(float2 p)
+{
+    float3 h = frac(float3(p.x, p.y, p.x) * 0.1031f);
+    h += dot(h, h.yzx + 33.33f);
+    return frac((h.x + h.y) * h.z);
+}
+
+// Procedural surface-tension approximation: a sphere intersecting the glass.
+// Contact radius is one; capHeight controls the contact angle / lens curvature.
+// Small beads are radial; gravity is applied separately to larger footprints.
+float4 CabRainSphericalCap(float2 offset, float capHeight, float active)
+{
+    float rr = dot(offset, offset);
+    float r = sqrt(rr);
+    float aa = max(fwidth(r), 0.025f);
+    float body = 1 - smoothstep(1 - aa, 1 + aa, r);
+    float sphereRadius = (1 + capHeight * capHeight) / (2 * capHeight);
+    float root = sqrt(max(0.0025f, sphereRadius * sphereRadius - min(rr, 1)));
+    float height = saturate((root - (sphereRadius - capHeight)) / capHeight);
+    float2 slope = offset / root;
+    return float4(slope * body, height * body, body) * active;
+}
+
+// xy: surface gradient; z: lens height; w: coverage. Stable seed per glass cell.
+float4 CabRainBeads(float2 metres, float scale, float seed, float wet, float exposed)
+{
+    float2 q = metres * scale + float2(seed * 13.71f, seed * 4.39f);
+    float2 id = floor(q);
+    float a = CabRainHash(id + seed);
+    float b = CabRainHash(id + seed + 71.3f);
+    float c = CabRainHash(id + seed + 29.8f);
+    float life = frac(CabRainTime * (0.008f + a * 0.006f) + c);
+    // Beads develop rounded lenses after landing, rather than simply fading
+    // all droplets up together with the total water mask.
+    float growth = lerp(0.70f, 1.0f, smoothstep(0.0f, 0.85f, life));
+    growth *= lerp(0.55f, 1, smoothstep(0.03f, 0.65f, exposed));
+    float radius = lerp(0.14f, 0.35f, a * a) * growth;
+    float physicalRadius = radius / scale;
+    float gravity = smoothstep(0.0018f, 0.0055f, physicalRadius);
+    float stretch = 1 + gravity * 0.24f;
+    float margin = radius * max(1, stretch) + 0.015f;
+    float2 center = margin + (1 - 2 * margin) * float2(b, c);
+    float2 delta = frac(q) - center;
+    // The contact line of a small resting bead is circular on the glass.
+    // Larger beads stretch along gravity, not a random rotated ellipse.
+    float2 offset = delta / (radius * float2(1, stretch));
+    // Occupancy must not reuse the size random variable: doing so would hide
+    // every large bead until the glass was almost completely saturated.
+    float occupancy = CabRainHash(id + seed + 173.21f);
+    float density = smoothstep(occupancy - 0.035f, occupancy + 0.035f, saturate(wet * lerp(0.55f, 1.50f, saturate(CabRainIntensity / 3))));
+    float fade = (1 - smoothstep(0.94f, 1.0f, life)) * density;
+    fade *= smoothstep(0.015f, 0.07f, exposed);
+    float capHeight = lerp(0.58f, 0.76f, gravity);
+    float4 cap = CabRainSphericalCap(offset, capHeight, fade);
+    cap.y /= stretch;
+    return cap;
+}
+
+// A separate arrival clock integrates real liquid rain, so new landing events
+// stop when rain stops and advance faster at higher precipitation intensity.
+float4 CabRainImpacts(float2 metres, float seed, float wet, float exposed)
+{
+    float intensity = saturate(CabRainIntensity / 3);
+    if (CabRainIntensity < 0.001f || wet < 0.004f) return 0;
+    float2 q = metres * float2(72, 79) + seed * float2(13.71f, 9.37f);
+    float2 cell = floor(q);
+    float a = CabRainHash(cell + seed);
+    float phase = CabRainArrivalTime * lerp(0.08f, 0.23f, a)
+        + CabRainHash(cell + seed + 19);
+    float eventNumber = floor(phase);
+    float age = frac(phase);
+    float2 eventCell = cell + float2(eventNumber * 3.17f, eventNumber * 7.93f);
+    float eventRandom = CabRainHash(eventCell + seed + 51);
+    float2 center = 0.28f + float2(CabRainHash(eventCell + 27), CabRainHash(eventCell + 91)) * 0.44f;
+    float growth = smoothstep(0, 0.025f, age);
+    float radius = lerp(0.10f, 0.25f, eventRandom) * lerp(0.35f, 1, growth);
+    float2 offset = (frac(q) - center) / radius;
+    // Heavier rain reveals more independent events as well as advancing their
+    // clock faster. Both size and placement stay independent of occupancy.
+    float occupancy = CabRainHash(eventCell + seed + 173);
+    float density = smoothstep(occupancy - 0.035f, occupancy + 0.035f, lerp(0.14f, 0.98f, intensity));
+    float lifetime = 1 - smoothstep(0.22f, 0.48f, age);
+    float secondsSinceLanding = age / max(0.001f, lerp(0.08f, 0.23f, a) * CabRainIntensity);
+    // An event that predates the last blade contact cannot return as an old drop.
+    float afterBlade = 1 - smoothstep(exposed, exposed + 0.03f, secondsSinceLanding);
+    float visibility = growth * lifetime * density * afterBlade * smoothstep(0.004f, 0.035f, wet)
+        * smoothstep(0.015f, 0.05f, exposed);
+    return CabRainSphericalCap(offset, 0.60f, visibility);
+}
+
+float4 CabRainRunner(float2 metres, float seed, float wet, float side)
+{
+    // Advect the sliding heads continuously; changing speed never resets rain.
+    metres.x -= side * CabRainAirflow.x;
+    float lane = floor(metres.x * 44.0f + seed);
+    float a = CabRainHash(float2(lane, seed));
+    float b = CabRainHash(float2(lane, seed + 19));
+    float speed = lerp(0.035f, 0.140f, a * a) * lerp(0.75f, 1.40f, saturate(CabRainIntensity / 3));
+    float period = lerp(0.16f, 0.32f, b);
+    float y = frac((metres.y + CabRainTime * speed) / period + b) * period;
+    float x = (lane + 0.20f + b * 0.60f - seed) / 44.0f;
+    x += sin(metres.y * 27 + b * 80) * 0.0011f;
+    float headRadius = lerp(0.0014f, 0.0032f, a);
+    float stretch = lerp(1.08f, 1.38f, a);
+    float2 offset = float2((metres.x - x) / headRadius,
+        (y - 0.05f) / (headRadius * stretch));
+    float4 head = CabRainSphericalCap(offset, 0.72f, 1);
+    float behind = y - 0.05f;
+    float tail = smoothstep(0, 0.006f, behind) * (1 - smoothstep(0.025f, 0.110f, behind));
+    float trailX = x - side * clamp(CabRainAirflow.y * behind / max(0.03f, speed), -0.010f, 0.010f);
+    tail *= 1 - smoothstep(0.00045f, 0.0014f, abs(metres.x - trailX));
+    float runnerDensity = 0.18f + 0.60f * saturate(CabRainIntensity / 3) + 0.18f * wet;
+    float active = smoothstep(0.24f, 0.70f, wet) * step(1 - runnerDensity, a);
+    head.y /= stretch;
+    float2 slope = head.xy + float2(sin(metres.x * 3300), 0) * tail * 0.20f;
+    return float4(slope * active, (head.z + tail * 0.12f) * active,
+        saturate(head.w + tail * 0.32f) * active);
+}
+
+CabRainOptics EvaluateCabRain(inout float4 color, in VERTEX_OUTPUT In)
+{
+    CabRainOptics result = (CabRainOptics)0;
+    result.BaseAlpha = color.a;
+    result.CombinedAlpha = color.a;
+    if (CabRainPaneCount == 0) return result;
+    float3 worldPoint = In.RelPosition.xyz + ViewerPos;
+    float3 local = mul(float4(worldPoint, 1), CabRainWorldToCab).xyz;
+    for (int i = 0; i < CabRainPaneCount; ++i)
+    {
+        if (CabRainEnabled[i].x < 0.5f) continue;
+        float3 d = local - CabRainOrigins[i].xyz;
+        if (abs(dot(d, CabRainNormals[i].xyz)) > CabRainOrigins[i].w) continue;
+        float2 uv = float2(dot(d, CabRainAxesU[i].xyz), dot(d, CabRainAxesV[i].xyz));
+        if (any(uv < 0) || any(uv > 1)) continue;
+        float2 maskUV = float2((uv.x * 95 + 0.5f) / 96,
+            (i * 96 + uv.y * 95 + 0.5f) / (96 * CabRainPaneCount));
+        float2 water = tex2Dlod(CabRainMaskSampler, float4(maskUV, 0, 0)).rg;
+        float2 ageBytes = tex2Dlod(CabRainAgeSampler, float4(maskUV, 0, 0)).ba;
+        float exposed = lerp(64, dot(ageBytes, float2(65280, 255)) / 1024,
+            saturate(CabRainDropRecovery));
+        if (max(water.x, water.y) < 0.002f) continue;
+        float2 metres = uv * float2(CabRainAxesU[i].w, CabRainAxesV[i].w);
+        float4 microBeads = CabRainBeads(metres, 190, i + 68.27f, water.x, exposed);
+        float4 beads = CabRainBeads(metres, 110, i + 1.31f, water.x, exposed);
+        float4 largeBeads = CabRainBeads(metres, 58, i + 17.76f, water.x, exposed);
+        float4 joinedBeads = CabRainBeads(metres, 32, i + 45.18f, water.x * 0.65f, exposed);
+        // Independent populations distribute visible drops over the full pane,
+        // including patches between the original four bead populations.
+        float4 fineBeads = CabRainBeads(metres, 149, i + 91.53f, water.x, exposed);
+        float4 middleBeads = CabRainBeads(metres, 83, i + 112.79f, water.x, exposed);
+        float4 broadBeads = CabRainBeads(metres, 45, i + 137.41f, water.x * 0.80f, exposed);
+        float paneCenterX = CabRainOrigins[i].x + normalize(CabRainAxesU[i].xyz).x * CabRainAxesU[i].w * 0.5f;
+        float airflowSide = abs(paneCenterX) > 0.05f ? (paneCenterX < 0 ? -1 : 1)
+            : (metres.x < CabRainAxesU[i].w * 0.5f ? -1 : 1);
+        float4 runner = CabRainRunner(metres, i + 3.12f, water.x, airflowSide);
+        // An independent second lane family adds falling beads between the
+        // first family's tracks, without creating a continuous water layer.
+        float4 runner2 = CabRainRunner(metres + float2(0.011f, 0.071f), i + 73.87f, water.x, airflowSide);
+        runner = runner2.z > runner.z ? runner2 : runner;
+        float4 impacts = CabRainImpacts(metres, i + 31.73f, water.x, exposed);
+        float4 shape = beads.z > largeBeads.z ? beads : largeBeads;
+        shape = microBeads.z > shape.z ? microBeads : shape;
+        shape = joinedBeads.z > shape.z ? joinedBeads : shape;
+        shape = fineBeads.z > shape.z ? fineBeads : shape;
+        shape = middleBeads.z > shape.z ? middleBeads : shape;
+        shape = broadBeads.z > shape.z ? broadBeads : shape;
+        shape = runner.z > shape.z ? runner : shape;
+        // Rain exists only inside independent bead / runner footprints.
+        // No pane-wide noise, film, tint, fog or residual wiper overlay.
+        shape = impacts.z > shape.z ? impacts : shape;
+        // Wetness controls the number of occupied cells, not a second fading
+        // layer over each lens. The first new drops stay visible behind a blade.
+        float coverage = saturate(shape.w * smoothstep(0.002f, 0.018f, water.x) * 0.94f);
+        float opticalStrength = saturate(CabRainVisibilityStrength);
+        // Preserve transmitted scenery; visibility loss comes from spatially
+        // varying water optics, never a constant dark/opaque pane color.
+        coverage *= opticalStrength;
+        // An opaque marking/frame on the same atlas must not turn into a hole
+        // showing the outside scene when a droplet passes over it.
+        coverage *= 1 - smoothstep(0.65f, 0.98f, color.a);
+        if (coverage < 0.002f) continue;
+        float3 u = normalize(CabRainAxesU[i].xyz);
+        float3 v = normalize(CabRainAxesV[i].xyz);
+        float3 localOffset = -(u * shape.x + v * shape.y) * lerp(0.0035f, 0.0085f, saturate(shape.z)) * opticalStrength;
+        // Cab transforms are rigid: inverse rotation's transpose maps these
+        // local directions to world directions, expressed here as matrix*vector.
+        float3 worldOffset = mul((float3x3)CabRainWorldToCab, localOffset);
+        // Clear water has no painted colour or added sky reflection.
+        // The captured scene is refracted, with the cab's glass tint retained.
+        result.Color = 0;
+        if (CabRainSceneAvailable > 0.5f)
+        {
+            float4 projected = mul(mul(float4(worldPoint, 1), View), Projection);
+            float2 screenUV = projected.xy / max(projected.w, 0.0001f) * float2(0.5f, -0.5f) + 0.5f;
+            float4 shifted = mul(mul(float4(worldPoint + worldOffset, 1), View), Projection);
+            float2 refractedUV = shifted.xy / max(shifted.w, 0.0001f) * float2(0.5f, -0.5f) + 0.5f;
+            refractedUV = screenUV + clamp(refractedUV - screenUV, -0.018f, 0.018f);
+            refractedUV = clamp(refractedUV, CabRainSceneInvSize * 0.5f, 1 - CabRainSceneInvSize * 0.5f);
+            float3 background = tex2Dlod(CabRainSceneSampler, float4(refractedUV, 0, 0)).rgb;
+            result.Color = background;
+        }
+        else coverage = 0; // No capture: leave the glass unchanged.
+
+        result.Coverage = coverage;
+        result.CombinedAlpha = color.a + coverage * (1 - color.a);
+        color.a = result.CombinedAlpha;
+        break;
+    }
+    return result;
+}
+
+float3 CompositeCabRain(float3 shadedGlass, CabRainOptics rain)
+{
+    if (rain.Coverage < 0.002f) return shadedGlass;
+    // Captured scenery has already been lit, fogged and tone mapped. Composite
+    // after those operations so the background does not get processed twice.
+    // Preserve the complete dry-glass term. Removing it beneath every droplet
+    // would turn tinted glass into bright scene-coloured dots even without glint.
+    // Over a uniform scene this produces exactly the same colour as dry glass.
+    return (shadedGlass * rain.BaseAlpha
+        + rain.Color * rain.Coverage * (1 - rain.BaseAlpha))
+        / max(rain.CombinedAlpha, 0.0001f);
+}
+
 float4 PSImage(uniform bool ShaderModel3, uniform bool ClampTexCoords, in VERTEX_OUTPUT In) : COLOR0
 {
 	const float FullBrightness = 1.0;
@@ -637,7 +907,8 @@ float4 PSImage(uniform bool ShaderModel3, uniform bool ClampTexCoords, in VERTEX
 	}
 
 	// Alpha testing:
-	clip(Color.a - ReferenceAlpha);
+	CabRainOptics rain = EvaluateCabRain(Color, In);
+    clip(Color.a - ReferenceAlpha);
 	// Ambient and shadow effects apply first; night-time textures cancel out all normal lighting.
 	float3 litColor = Color.rgb * lerp(ShadowBrightness, FullBrightness, saturate(_PSGetAmbientEffect(In) * _PSGetShadowEffect(ShaderModel3, true, In) + ImageTextureIsNight));
 	// Specular effect next.
@@ -653,7 +924,7 @@ float4 PSImage(uniform bool ShaderModel3, uniform bool ClampTexCoords, in VERTEX
 	_PSApplyFog(litColor, In);
 	if (ShaderModel3) _PSSceneryFade(Color, In);
 	//if (ShaderModel3) _PSApplyShadowColor(litColor, In);
-	return float4(litColor, Color.a);
+	return float4(CompositeCabRain(litColor, rain), Color.a);
 }
 
 float4 PSImage9_3(in VERTEX_OUTPUT In) : COLOR0
@@ -733,6 +1004,7 @@ float4 PSDarkShade(in VERTEX_OUTPUT In) : COLOR0
 
 	float4 Color = tex2D(Image, In.TexCoords.xy);
     // Alpha testing:
+    CabRainOptics rain = EvaluateCabRain(Color, In);
     clip(Color.a - ReferenceAlpha);
 	// Fixed ambient and shadow effects at darkest level.
 	float3 litColor = Color.rgb * ShadowBrightness;
@@ -747,7 +1019,7 @@ float4 PSDarkShade(in VERTEX_OUTPUT In) : COLOR0
 	// And fogging is last.
 	_PSApplyFog(litColor, In);
 	_PSSceneryFade(Color, In);
-	return float4(litColor, Color.a);
+	return float4(CompositeCabRain(litColor, rain), Color.a);
 }
 
 float4 PSHalfBright(in VERTEX_OUTPUT In) : COLOR0
@@ -756,6 +1028,7 @@ float4 PSHalfBright(in VERTEX_OUTPUT In) : COLOR0
 
 	float4 Color = tex2D(Image, In.TexCoords.xy);
     // Alpha testing:
+    CabRainOptics rain = EvaluateCabRain(Color, In);
     clip(Color.a - ReferenceAlpha);
 	// Fixed ambient and shadow effects at mid-dark level.
 	float3 litColor = Color.rgb * HalfShadowBrightness;
@@ -770,13 +1043,14 @@ float4 PSHalfBright(in VERTEX_OUTPUT In) : COLOR0
 	// And fogging is last.
 	_PSApplyFog(litColor, In);
 	_PSSceneryFade(Color, In);
-	return float4(litColor, Color.a);
+	return float4(CompositeCabRain(litColor, rain), Color.a);
 }
 
 float4 PSFullBright(in VERTEX_OUTPUT In) : COLOR0
 {
 	float4 Color = tex2D(Image, In.TexCoords.xy);
     // Alpha testing:
+    CabRainOptics rain = EvaluateCabRain(Color, In);
     clip(Color.a - ReferenceAlpha);
 	// Fixed ambient and shadow effects at brightest level.
 	float3 litColor = Color.rgb;
@@ -789,7 +1063,7 @@ float4 PSFullBright(in VERTEX_OUTPUT In) : COLOR0
 	// And fogging is last.
 	_PSApplyFog(litColor, In);
 	_PSSceneryFade(Color, In);
-	return float4(litColor, Color.a);
+	return float4(CompositeCabRain(litColor, rain), Color.a);
 }
 
 float4 PSSignalLight(in VERTEX_OUTPUT In) : COLOR0

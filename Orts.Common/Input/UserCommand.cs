@@ -282,5 +282,11 @@ namespace ORTS.Common.Input
         [GetString("Control Torch Signal")] ControlTorchSignal,
         [GetString("Control Departure Signal")] ControlDepartureSignal,
         [GetString("Display Speedometer")] DisplaySpeedometer,
+        [GetString("Cab 2 light")] ControlRearCabLight,
+        [GetString("Cab 1 left reading light")] ControlFrontReadingLeft,
+        [GetString("Cab 1 right reading light")] ControlFrontReadingRight,
+        [GetString("Cab 2 left reading light")] ControlRearReadingLeft,
+        [GetString("Cab 2 right reading light")] ControlRearReadingRight,
+        [GetString("Cab instrument lights")] ControlInstrumentLights,
     }
 }
