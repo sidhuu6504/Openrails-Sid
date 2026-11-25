@@ -30,6 +30,8 @@ float4   Overcast;  // x = alpha, y = contrast, z = brightness, w = !Overcast.y 
 float4   CloudScalePosition;
 float3   SkyColor;
 float3   FogColor;
+float2   Sunrise; // fog warmth and clear-sky warmth
+float    MorningMistStrength;
 float4   Fog;
 float2   MoonColor;
 float2   MoonTexCoord;
@@ -166,7 +168,9 @@ float3 ContrastSaturationBrightness(float3 color, float brt, float sat, float co
 	return conColor;
 }
 
-float4 PSSky(VERTEX_OUTPUT In) : COLOR
+#include "SunriseFog.fxh"
+
+float4 PSSky(uniform bool warmSunrise, VERTEX_OUTPUT In) : COLOR
 {
 	// Get the color information for the current pixel
 	float4 skyColor = tex2D(SkyMapSampler, In.TexCoord);
@@ -187,16 +191,31 @@ float4 PSSky(VERTEX_OUTPUT In) : COLOR
 		skyColor = lerp(starColor, skyColor, pow(abs(SkyColor.y),0.125));
 		}
 	
-	// Fogging
-	skyColor.rgb = lerp(skyColor.rgb, FogColor.rgb, saturate((1 - In.Normal.y) * Fog.x));
-	
-	// Calculate angular difference between LightVector and vertex normal, radians
-	float dotproduct = dot(LightVector.xyz, In.Normal);
-	float angleRcp = 1 / acos(dotproduct * LightVector.w / length(In.Normal));
+	float3 direction = normalize(In.Normal);
+	float3 sunDirection = LightVector.xyz * LightVector.w;
+	float3 warmFog = FogColor;
+	float angleRcp;
+	if (warmSunrise)
+	{
+		warmFog = SunriseFogColor(MorningMistColor(FogColor, MorningMistStrength), direction, sunDirection, Sunrise.x);
+		float3 warmSky = SunriseFogColor(skyColor.rgb, direction, sunDirection, Sunrise.y * 0.48);
+		float skyFog = saturate((1 - direction.y) * Fog.x);
+		// The foreground air is still visible when the ray ends in the open sky.
+		float skyMist = 1.0 - exp2(-PeakMorningMistOpticalDepth(MorningMistStrength));
+		skyColor.rgb = lerp(warmSky, warmFog, lerp(skyFog, 1.0, skyMist));
+		float solarAngle = acos(clamp(dot(sunDirection, direction), -1.0, 1.0));
+		angleRcp = (1.0 - Sunrise.y * 0.8) / max(solarAngle, lerp(0.006, 0.085, Sunrise.y));
+	}
+	else
+	{
+		skyColor.rgb = lerp(skyColor.rgb, FogColor, saturate((1 - In.Normal.y) * Fog.x));
+		angleRcp = 1 / acos(dot(LightVector.xyz, In.Normal) * LightVector.w / length(In.Normal));
+	}
 	
 	// Sun glow
 	// Coefficients selected by the author to achieve the desired appearance - fot limits the effect
 	skyColor += angleRcp * Fog.y;
+	float3 neutralSky = skyColor.rgb;
 	
 	// increase orange at sunset and yellow at sunrise - fog limits the effect
 	if (LightVector.x < 0)
@@ -230,6 +249,13 @@ float4 PSSky(VERTEX_OUTPUT In) : COLOR
 	}
 	
 	// Keep alpha opague
+	// Terrain can fall below the horizon when the camera is high up or looking down.
+	// Extend the same fog behind it and blend out the sky texture below the horizon.
+	if (warmSunrise)
+	{
+		skyColor.rgb = lerp(skyColor.rgb, neutralSky, Sunrise.y);
+		skyColor.rgb = lerp(warmFog, skyColor.rgb, saturate((direction.y + 0.16) / 0.175));
+	}
 	skyColor.a = 1.0;
 	return skyColor;
 }
@@ -253,14 +279,26 @@ float4 PSMoon(VERTEX_OUTPUT In) : COLOR
 	return moonColor;
 }
 
-float4 PSClouds(VERTEX_OUTPUT In) : COLOR
+float4 PSClouds(uniform bool warmSunrise, VERTEX_OUTPUT In) : COLOR
 {
 	float2 TexCoord = In.TexCoord.xy * CloudScalePosition.xy - CloudScalePosition.zw;
 	float4 cloudColor = tex2D(CloudMapSampler, TexCoord);
 	float alpha = cloudColor.a;
 	
     // Fogging
-    cloudColor.rgb = lerp(cloudColor.rgb, FogColor.rgb, saturate((1 - In.Normal.y) * Fog.x));
+    float3 direction = normalize(In.Normal);
+    float3 sunDirection = LightVector.xyz * LightVector.w;
+    float fogWeight = saturate((1 - direction.y) * Fog.x);
+    float3 warmFog = FogColor;
+    float3 warmCloud = cloudColor.rgb;
+    if (warmSunrise)
+    {
+        warmFog = SunriseFogColor(MorningMistColor(FogColor, MorningMistStrength), direction, sunDirection, Sunrise.x);
+        warmCloud = SunriseFogColor(cloudColor.rgb, direction, sunDirection, Sunrise.y * 0.38);
+        float skyMist = 1.0 - exp2(-PeakMorningMistOpticalDepth(MorningMistStrength));
+        fogWeight = lerp(fogWeight, 1.0, skyMist);
+    }
+    cloudColor.rgb = lerp(warmCloud, warmFog, fogWeight);
 	
     // Adjust amount of overcast by adjusting alpha
 	if (Overcast.w)
@@ -281,6 +319,11 @@ float4 PSClouds(VERTEX_OUTPUT In) : COLOR
 	return cloudColor;
 }
 
+float4 PSSkyReach(VERTEX_OUTPUT In) : COLOR { return PSSky(false, In); }
+float4 PSSkyHiDef(VERTEX_OUTPUT In) : COLOR { return PSSky(true, In); }
+float4 PSCloudsReach(VERTEX_OUTPUT In) : COLOR { return PSClouds(false, In); }
+float4 PSCloudsHiDef(VERTEX_OUTPUT In) : COLOR { return PSClouds(true, In); }
+
 ///////////////////////////    T E C H N I Q U E S    ///////////////////////////////
 
 // These techniques are all the same, but we'll keep them separate for now.
@@ -288,7 +331,7 @@ float4 PSClouds(VERTEX_OUTPUT In) : COLOR
 technique Sky {
    pass Pass_0 {
 	  VertexShader = compile vs_4_0_level_9_1 VSSky();
-	  PixelShader = compile ps_4_0_level_9_1 PSSky();
+	  PixelShader = compile ps_4_0_level_9_1 PSSkyReach();
    }
 }
 
@@ -302,6 +345,20 @@ technique Moon {
 technique Clouds {
    pass Pass_0 {
 	  VertexShader = compile vs_4_0_level_9_1 VSSky();
-	  PixelShader = compile ps_4_0_level_9_1 PSClouds();
+	  PixelShader = compile ps_4_0_level_9_1 PSCloudsReach();
+   }
+}
+
+technique SkySunrise {
+   pass Pass_0 {
+	  VertexShader = compile vs_4_0_level_9_1 VSSky();
+	  PixelShader = compile ps_4_0 PSSkyHiDef();
+   }
+}
+
+technique CloudsSunrise {
+   pass Pass_0 {
+	  VertexShader = compile vs_4_0_level_9_1 VSSky();
+	  PixelShader = compile ps_4_0 PSCloudsHiDef();
    }
 }

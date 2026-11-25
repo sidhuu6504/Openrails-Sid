@@ -1,40 +1,30 @@
-// Open Rails Native Post-Processing: Crisp FXAA + Distinct Small Sun Disc + Clean God Rays & Subtle Glare
-// MonoGame 3.8 DirectX 11 SpriteBatch Compatible
-
 Texture2D SpriteTexture;
-
-sampler2D SpriteTextureSampler = sampler_state
-{
-    Texture = <SpriteTexture>;
-    MinFilter = Linear;
-    MagFilter = Linear;
-    AddressU = Clamp;
-    AddressV = Clamp;
-};
-
+Texture2D SolarTexture;
+Texture2D SunShadowNearTexture;
+Texture2D SunShadowFarTexture;
+sampler2D SpriteTextureSampler : register(s0) = sampler_state { Texture = <SpriteTexture>; MinFilter = Linear; MagFilter = Linear; AddressU = Clamp; AddressV = Clamp; };
+sampler2D SolarSampler : register(s1) = sampler_state { Texture = <SolarTexture>; MinFilter = Linear; MagFilter = Linear; AddressU = Clamp; AddressV = Clamp; };
+sampler2D SunShadowNear : register(s2) = sampler_state { Texture = <SunShadowNearTexture>; MinFilter = Linear; MagFilter = Linear; AddressU = Clamp; AddressV = Clamp; };
+sampler2D SunShadowFar : register(s3) = sampler_state { Texture = <SunShadowFarTexture>; MinFilter = Linear; MagFilter = Linear; AddressU = Clamp; AddressV = Clamp; };
 float2 PixelSize;
-
-float2 SunScreenPos = float2(0.15, 0.20);
-float SunViewportWeight = 0.0;
-float SunActiveFactor = 0.0;
+float2 SunScreenPos;
+float2 SunDiscUV;
+float SunViewportWeight;
+float SunStrength;
+float SunsetStrength;
+float Haze;
 float4x4 InverseViewProjection;
 float3 SunDirection;
-float3 SunRight;
-float3 SunUp;
-
-// --- 1. FXAA SETTINGS ---
+float3 SunCameraPosition;
+float3 SunCameraForward;
+float3 SunShaftFoot;
+float2 SunShadowLimits;
+float4x4 SunShadowNearTransform;
+float4x4 SunShadowFarTransform;
 float FXAA_Subpix = 0.75;
-
-// --- 2. CONTROLLED BLOOM ---
 float BloomThreshold = 0.90;
 float BloomIntensity = 0.10;
 float BloomRadius = 3.0;
-
-// --- 3. CLEAN LONG-REACH GOLDEN GOD RAYS ---
-float GodRayIntensity = 0.30;
-
-// --- 4. SUBTLE LENS GLARE (സൂര്യന്റെ വൃത്തം മറയാത്ത മിതമായ ഗ്ലെയർ) ---
-float LensGlareIntensity = 0.12;
 
 struct VertexShaderOutput
 {
@@ -131,153 +121,193 @@ float3 ComputeBloom(float2 uv)
     return (bloomSum / 12.0) * BloomIntensity;
 }
 
-// =======================================================================
-// 3. SUN DISC AND SHAFTS ALIGNED TO THE WORLD SUN DIRECTION
-// =======================================================================
-float3 SolarCoordinates(float2 uv)
+float3 WorldRay(float2 uv)
 {
     float2 ndc = float2(2.0 * uv.x - 1.0, 1.0 - 2.0 * uv.y);
-    float3 viewRay = normalize(mul(float4(ndc, 0.0, 1.0), InverseViewProjection).xyz);
-    return float3(dot(viewRay, SunRight), dot(viewRay, SunUp), dot(viewRay, SunDirection));
+    return normalize(mul(float4(ndc, 0.0, 1.0), InverseViewProjection).xyz);
 }
 
-float3 RenderSunDisc(float3 solar, float3 sceneColor)
+float SkyCoverage(float2 uv)
 {
-    // The angular radius stays constant through zoom and at the edges of the view.
-    const float solarRadius = 0.00465;
-    float radius = length(solar.xy);
-    float edge = clamp(fwidth(radius) * 0.7, 0.00025, 0.0025);
-    if (solar.z <= 0.0 || radius > 0.03) return sceneColor;
-
-    float sky = smoothstep(0.48, 0.70, GetLuma(sceneColor));
-    float disc = 1.0 - smoothstep(solarRadius - edge, solarRadius + edge, radius);
-    float corona = exp2(-max(0.0, radius - solarRadius) * 300.0) *
-        (1.0 - smoothstep(0.02, 0.03, radius)) * 0.10;
-
-    return lerp(sceneColor, float3(1.0, 0.98, 0.90), disc * sky * SunActiveFactor) +
-        float3(1.0, 0.87, 0.63) * corona * sky * SunActiveFactor;
+    // Clamped samples beyond the viewport must not turn its edge into a light source.
+    float2 edge = min(uv, 1.0 - uv);
+    float inside = saturate(min(edge.x / PixelSize.x, edge.y / PixelSize.y) + 0.5);
+    return smoothstep(0.70, 1.0, tex2D(SpriteTextureSampler, uv).a) * inside;
 }
 
-float SampleShaftVisibility(float2 uv)
+float ScatterReceiver(float2 uv)
 {
-    if (SunViewportWeight <= 0.0) return 1.0;
+    return smoothstep(0.0, 0.15, tex2D(SpriteTextureSampler, uv).a);
+}
 
-    const int sampleCount = 12;
-    float visibility = 0.0;
+float SceneRayLimit(float alpha)
+{
+    // Lower bound of each encoded eye-depth interval, never behind the nearest surface.
+    return 6.0 * step(0.08, alpha) + 12.0 * step(0.23, alpha) +
+        30.0 * step(0.40, alpha) + 62.0 * step(0.59, alpha);
+}
+
+float SunShadowVisibility(float3 position, float eyeDepth)
+{
+    float3 shadow;
+    float occluder;
+    [branch]
+    if (eyeDepth < SunShadowLimits.x)
+    {
+        shadow = mul(float4(position, 1.0), SunShadowNearTransform).xyz;
+        occluder = tex2Dlod(SunShadowNear, float4(shadow.xy, 0.0, 0.0)).r;
+    }
+    else
+    {
+        shadow = mul(float4(position, 1.0), SunShadowFarTransform).xyz;
+        occluder = tex2Dlod(SunShadowFar, float4(shadow.xy, 0.0, 0.0)).r;
+    }
+    float2 edge = min(shadow.xy, 1.0 - shadow.xy);
+    float coverage = smoothstep(0.0, 0.025, min(edge.x, edge.y)) * step(0.0, shadow.z) * step(shadow.z, 1.0);
+    return 1.0 - coverage * smoothstep(0.00009, 0.00065, shadow.z - occluder);
+}
+
+float IntegrateSunShaft(float3 ray, float eyeDepthLimit, float discVisibility)
+{
+    // The shaft extends from the ground toward the sun. Light travels along the
+    // opposite direction, so a low sun produces a shallow shaft in world space.
+    const float radius = 16.0;
+    float3 fromFoot = SunCameraPosition - SunShaftFoot;
+    float axialStart = dot(fromFoot, SunDirection);
+    float axialStep = dot(ray, SunDirection);
+    float3 acrossStart = fromFoot - axialStart * SunDirection;
+    float3 acrossStep = ray - axialStep * SunDirection;
+    float a = dot(acrossStep, acrossStep);
+    float b = dot(acrossStart, acrossStep);
+    float c = dot(acrossStart, acrossStart) - radius * radius;
+    float eyeDepthPerMetre = max(dot(ray, SunCameraForward), 0.18);
+    bool hasSunShadows = SunShadowLimits.y > 0.0;
+    float start = 0.0;
+    float end = (hasSunShadows ? min(eyeDepthLimit, SunShadowLimits.y) : eyeDepthLimit) / eyeDepthPerMetre;
+    // Restrict sampling to the part of the viewing ray inside the shaft.
+    [branch]
+    if (a > 0.000001)
+    {
+        float discriminant = b * b - a * c;
+        if (discriminant <= 0.0) return 0.0;
+        float root = sqrt(discriminant);
+        start = max(start, (-b - root) / a);
+        end = min(end, (-b + root) / a);
+    }
+    else if (c >= 0.0) return 0.0;
+
+    float interval = end - start;
+    if (interval <= 0.0) return 0.0;
+    float integrated = 0.0;
+    const int sampleCount = 8;
     [unroll]
     for (int i = 0; i < sampleCount; i++)
     {
-        // Favor the sky near the light, where silhouettes shape the shafts.
-        float remaining = 1.0 - (i + 0.5) / sampleCount;
-        float2 sampleUV = lerp(SunScreenPos, uv, remaining * remaining);
-        float sky = GetLuma(tex2D(SpriteTextureSampler, saturate(sampleUV)).rgb);
-        float edgeDistance = min(min(sampleUV.x, 1.0 - sampleUV.x), min(sampleUV.y, 1.0 - sampleUV.y));
-        visibility += lerp(1.0, smoothstep(0.50, 0.84, sky), smoothstep(0.0, 0.08, edgeDistance));
+        float distanceAlongRay = start + interval * (i + 0.5) / sampleCount;
+        float axial = axialStart + axialStep * distanceAlongRay;
+        float3 across = acrossStart + acrossStep * distanceAlongRay;
+        float density = (1.0 - smoothstep(4.0, radius * radius, dot(across, across))) *
+            smoothstep(-10.0, 5.0, axial) * (1.0 - smoothstep(95.0, 145.0, axial));
+        [branch]
+        if (hasSunShadows && density > 0.001)
+            density *= SunShadowVisibility(SunCameraPosition + ray * distanceAlongRay, distanceAlongRay * eyeDepthPerMetre);
+        integrated += density;
     }
-    return lerp(1.0, 0.70 + 0.30 * visibility / sampleCount, SunViewportWeight);
+    float fallbackVisibility = hasSunShadows ? 1.0 : lerp(1.0, discVisibility, SunViewportWeight);
+    return (1.0 - exp2(-integrated * interval / (sampleCount * 21.0))) * fallbackVisibility;
 }
 
-float3 ComputeGodRays(float2 uv, float3 solar)
+float SunVisibility()
 {
-    if (solar.z <= 0.0) return 0.0;
-
-    float radius = length(solar.xy);
-    if (radius < 0.008 || radius > 0.78) return 0.0;
-
-    // The angle and taper are relative to world up and the sun, even when the sun leaves the screen.
-    float downward = saturate(0.5 - 0.5 * solar.y / radius);
-    float reach = lerp(0.24, 0.78, downward);
-    float taper = 1.0 - smoothstep(reach * 0.32, reach, radius);
-    if (taper <= 0.0) return 0.0;
-
-    float angle = atan2(solar.y, solar.x);
-    float wave = 0.5 + 0.5 * sin(angle * 9.0 + 0.6) * cos(angle * 5.0);
-    float beam = 0.10 + 0.90 * pow(wave, 2.4);
-    float nearSun = smoothstep(0.008, 0.075, radius);
-    float strength = beam * taper * nearSun * SampleShaftVisibility(uv) * GodRayIntensity * SunActiveFactor;
-    return float3(1.0, 0.86, 0.63) * strength;
+    // Estimate how much light reaches the camera from the disc. Its silhouette is never
+    // stretched along the ray, so a moving branch cannot turn into a screen-wide shadow.
+    float2 diagonal = SunDiscUV * 0.7071;
+    return SkyCoverage(SunScreenPos) * 0.20 +
+        (SkyCoverage(SunScreenPos + float2(SunDiscUV.x, 0.0)) +
+         SkyCoverage(SunScreenPos - float2(SunDiscUV.x, 0.0)) +
+         SkyCoverage(SunScreenPos + float2(0.0, SunDiscUV.y)) +
+         SkyCoverage(SunScreenPos - float2(0.0, SunDiscUV.y))) * 0.12 +
+        (SkyCoverage(SunScreenPos + diagonal) +
+         SkyCoverage(SunScreenPos - diagonal) +
+         SkyCoverage(SunScreenPos + float2(diagonal.x, -diagonal.y)) +
+         SkyCoverage(SunScreenPos + float2(-diagonal.x, diagonal.y))) * 0.08;
 }
 
-// =======================================================================
-// 5. SUBTLE CAMERA LENS GLARE & FLARE GHOSTS
-// =======================================================================
-float3 ComputeLensGlare(float2 uv)
+float4 PS_Scatter(VertexShaderOutput input) : COLOR0
 {
-    if (SunViewportWeight <= 0.001) return 0.0;
-
-    float2 spread = float2(0.025, 0.04);
-    float maxSkyLuma = 0.0;
-
-    [unroll]
-    for (int y = -1; y <= 1; y++)
-    {
-        [unroll]
-        for (int x = -1; x <= 1; x++)
-        {
-            float2 checkUV = saturate(SunScreenPos + float2(x, y) * spread);
-            float l = GetLuma(tex2D(SpriteTextureSampler, checkUV).xyz);
-            maxSkyLuma = max(maxSkyLuma, l);
-        }
-    }
-
-    float sunVisibility = smoothstep(0.68, 0.88, maxSkyLuma) * SunViewportWeight;
-    if (sunVisibility <= 0.001) return 0.0;
-
+    float2 uv = input.TextureCoordinates;
+    float2 delta = uv - SunScreenPos;
     float2 aspect = float2(PixelSize.y / PixelSize.x, 1.0);
-    float2 delta = (uv - SunScreenPos) * aspect;
-    float dist = length(delta);
+    float2 offset = delta * aspect;
+    float distance = length(offset);
 
-    // സൂര്യന്റെ വൃത്തം മൂടാതിരിക്കാൻ സെന്ററിലെ ഹാലോ വളരെ മൃദുവാക്കി
-    float halo = exp(-dist * 6.5) * 0.16;
+    float discVisibility = SunVisibility();
+    float3 ray = WorldRay(uv);
+    float alignment = clamp(dot(ray, SunDirection), -1.0, 1.0);
+    float sunAngle = sqrt(saturate(0.5 - 0.5 * alignment)) * 2.0;
 
-    // നേർത്ത തിരശ്ചീന ലെൻസ് സ്ട്രീക്ക്
-    float streakX = exp(-abs(delta.x) * 2.6) * exp(-abs(delta.y) * 42.0) * 0.45;
+    float eyeDepthLimit = SceneRayLimit(tex2D(SpriteTextureSampler, uv).a);
+    float shafts = IntegrateSunShaft(ray, eyeDepthLimit, discVisibility) * (0.12 + 0.12 * Haze);
+    float airGlow = exp2(-sunAngle * lerp(14.0, 6.0, Haze)) * (0.045 + 0.16 * Haze);
+    float3 airColor = lerp(float3(1.0, 0.99, 0.97), float3(1.0, 0.76, 0.47), SunsetStrength);
+    float3 scattering = (float3(1.0, 0.995, 0.985) * shafts +
+        airColor * airGlow * discVisibility * SunViewportWeight) * ScatterReceiver(uv);
 
-    // 6-പോയിന്റ് സ്റ്റാർബർസ്റ്റ്
-    float angle = atan2(delta.y, delta.x);
-    float starburst = pow(abs(cos(angle * 3.0)), 16.0) * exp(-dist * 5.5) * 0.25;
+    // A separate lens contribution follows the camera's optical axis and the visible disc.
+    float centered = 1.0 - smoothstep(0.07, 0.38, length((SunScreenPos - 0.5) * aspect));
+    float halo = exp2(-distance * 7.0) * 0.17;
+    float veil = exp2(-distance * 2.9) * 0.04;
+    float glare = (halo + veil) * centered * discVisibility * SunViewportWeight;
 
-    // ലെൻസ് ഫ്ലെയർ വളയങ്ങൾ
-    float2 center = float2(0.5, 0.5);
-    float2 flareVec = (center - SunScreenPos);
-    
-    float2 ghost1Pos = SunScreenPos + flareVec * 0.55;
-    float g1Dist = length((uv - ghost1Pos) * aspect);
-    float ghost1 = smoothstep(0.055, 0.015, g1Dist) * 0.22;
+    return float4(scattering, glare) * SunStrength;
+}
 
-    float2 ghost2Pos = SunScreenPos + flareVec * 1.15;
-    float g2Dist = length((uv - ghost2Pos) * aspect);
-    float ghost2 = smoothstep(0.085, 0.03, g2Dist) * 0.16;
-
-    float2 ghost3Pos = SunScreenPos + flareVec * 1.65;
-    float g3Dist = length((uv - ghost3Pos) * aspect);
-    float ghost3 = smoothstep(0.04, 0.01, g3Dist) * 0.18;
-
-    float3 warmGlare = float3(1.10, 0.95, 0.78) * (halo + streakX + starburst);
-    float3 coolGhosts = float3(0.85, 0.98, 1.15) * ghost1 + float3(1.10, 0.90, 0.75) * ghost2 + float3(0.80, 1.05, 0.95) * ghost3;
-
-    return (warmGlare + coolGhosts) * sunVisibility * LensGlareIntensity * SunActiveFactor;
+float3 ApplySunset(float3 color, float3 ray, float sky)
+{
+    float horizon = exp2(-max(0.0, ray.y) * 3.0);
+    float sunSide = smoothstep(-0.55, 0.95, dot(ray, SunDirection));
+    float tint = SunsetStrength * sky * horizon * lerp(0.44, 0.80, sunSide);
+    float tone = GetLuma(color);
+    float3 warmSky = lerp(float3(0.38, 0.16, 0.14), float3(0.99, 0.53, 0.34), smoothstep(0.03, 0.63, tone));
+    return lerp(color, warmSky, tint);
 }
 
 float4 PS_Main(VertexShaderOutput input) : COLOR0
 {
     float2 uv = input.TextureCoordinates;
-
-    float3 sceneColor = ApplyFXAA(uv);
-    float3 bloom = ComputeBloom(uv);
-    if (SunActiveFactor > 0.001)
+    float3 color = ApplyFXAA(uv);
+    if (SunStrength > 0.001 || SunsetStrength > 0.001)
     {
-        float3 solar = SolarCoordinates(uv);
-        sceneColor = RenderSunDisc(solar, sceneColor) + ComputeGodRays(uv, solar) + ComputeLensGlare(uv);
+        float3 worldRay = WorldRay(uv);
+        float sky = SkyCoverage(uv);
+        color = ApplySunset(color, worldRay, sky);
+        if (SunStrength > 0.001)
+        {
+            float angularRadius = length(cross(worldRay, SunDirection));
+            float edge = clamp(fwidth(angularRadius) * 0.6, 0.00015, 0.002);
+            float disc = (1.0 - smoothstep(0.00465 - edge, 0.00465 + edge, angularRadius)) *
+                step(0.0, dot(worldRay, SunDirection));
+            color = lerp(color, float3(1.0, 0.995, 0.985), disc * sky * SunStrength * SunViewportWeight);
+            float4 sunlight = tex2D(SolarSampler, uv);
+            color += sunlight.rgb * ScatterReceiver(uv) + sunlight.a * float3(1.0, 0.99, 0.97);
+        }
     }
 
-    return float4(saturate(sceneColor + bloom), 1.0) * input.Color;
+    return float4(saturate(color + ComputeBloom(uv)), 1.0) * input.Color;
 }
 
-technique SpriteDrawing
+technique ScatterSun
+{
+    pass P0
+    {
+        PixelShader = compile ps_4_0 PS_Scatter();
+    }
+}
+
+technique Composite
 {
     pass P0
     {
         PixelShader = compile ps_4_0 PS_Main();
     }
-};
+}

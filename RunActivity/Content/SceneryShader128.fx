@@ -246,8 +246,8 @@ void _VSLightsAndShadows(uniform bool ShaderModel3, in float4 InPosition, inout 
 	// Headlight lighting
 	Out.LightDir_Fog.xyz = mul(InPosition, World).xyz - HeadlightPosition.xyz;
 
-	// Fog fading
-	Out.LightDir_Fog.w = (2.0 / (1.0 + exp(length(Out.Position.xyz) * Fog.a * -2.0))) - 1.0;
+	// Optical distance is independent of the camera's pitch, yaw and zoom.
+	Out.LightDir_Fog.w = (2.0 / (1.0 + exp(length(Out.RelPosition.xyz) * Fog.a * -2.0))) - 1.0;
 
 	// Absolute position for shadow mapping
 	if (ShaderModel3) {
@@ -780,15 +780,43 @@ void _PSApplyHeadlights(inout float3 Color, in float3 OriginalColor, in VERTEX_O
 }
 
 // Applies distance fog to the pixel.
+#include "SunriseFog.fxh"
+
+float2 TwilightFog; // sunrise haze, sunset glow
+float4 MorningFogExtinction; // transition, route fog, near mist, distant fog
+float MorningMistStrength;
+
 void _PSApplyFog(inout float3 Color, in VERTEX_OUTPUT In)
 {
+    float3 fogColor = Fog.rgb;
+    float fogWeight = In.LightDir_Fog.w;
+    [branch]
+    if (TwilightFog.x + TwilightFog.y + MorningFogExtinction.x > 0.001)
+    {
+        float distanceM = max(length(In.RelPosition.xyz), 0.0001);
+        float3 viewDirection = In.RelPosition.xyz / distanceM;
+        // Evaluate the warm haze per pixel to avoid a color seam on large terrain triangles.
+        fogWeight = (2.0 / (1.0 + exp(-2.0 * distanceM * Fog.a))) - 1.0;
+        [branch]
+        if (MorningFogExtinction.x > 0.001)
+        {
+            fogWeight = lerp(fogWeight, MorningFogOpacity(distanceM, MorningFogExtinction.yzw, MorningMistStrength),
+                MorningFogExtinction.x);
+            fogColor = MorningMistColor(fogColor, MorningMistStrength * MorningFogExtinction.x);
+        }
+        float sunward = smoothstep(0.1, 0.98, dot(viewDirection, LightVector_ZFar.xyz));
+        float lowSky = exp2(-max(0.0, viewDirection.y) * 3.0);
+        fogColor = SunriseFogColor(fogColor, viewDirection, LightVector_ZFar.xyz, TwilightFog.x);
+        fogColor = lerp(fogColor, float3(0.77, 0.43, 0.33),
+            TwilightFog.y * (0.20 + 0.27 * sunward) * lowSky);
+    }
     if (RainAtmosphere > 0.0f)
     {
         float mist = saturate(1.0f - exp(-length(In.RelPosition.xyz) * Fog.a * 0.85f));
-        Color = lerp(Color, Fog.rgb, lerp(In.LightDir_Fog.w, mist, smoothstep(0.0f, 0.4f, RainAtmosphere)));
+        float rainBlend = smoothstep(0.0f, 0.4f, RainAtmosphere) * (1.0f - MorningFogExtinction.x);
+        fogWeight = lerp(fogWeight, mist, rainBlend);
     }
-    else
-        Color = lerp(Color, Fog.rgb, In.LightDir_Fog.w);
+    Color = lerp(Color, fogColor, fogWeight);
     if (LightningFlash > 0.0f)
     {
         // Approximate scattering along the visible camera ray, stopping at the surface.
@@ -798,7 +826,7 @@ void _PSApplyFog(inout float3 Color, in VERTEX_OUTPUT In)
         float along = saturate(dot(ray, cloud) / max(dot(ray, ray), 0.000001f));
         float3 separation = ray * along - cloud;
         float spread = exp2(-2.5f * dot(separation, separation));
-        float mist = In.LightDir_Fog.w;
+        float mist = fogWeight;
         float3 atSurface = ray - cloud;
         float surface = 0.04f + 0.25f * (1 - smoothstep(0.10f, 1.50f, dot(atSurface, atSurface)));
         float night = 1 - smoothstep(-0.07f, 0.16f, LightVector_ZFar.y);

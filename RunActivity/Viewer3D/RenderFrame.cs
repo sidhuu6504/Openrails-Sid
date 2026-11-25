@@ -325,11 +325,13 @@ namespace Orts.Viewer3D
         internal float RainAtmosphere { get; private set; }
         internal StormLightning.Flash Lightning { get; private set; }
         SharedMaterialManager lightningMaterials;
+        internal SolarAtmosphere SunAtmosphere { get; private set; }
         internal float FogVisibilityM { get; private set; } = 10000f;
-        float PrecipitationIntensity;
+        internal Vector4 MorningFogExtinction { get; private set; }
         Camera Camera;
         Vector3 CameraLocation;
         Vector3 XNACameraLocation;
+        Vector3 XNASunShaftFoot;
         Matrix XNACameraView;
         Matrix XNACameraProjection;
 
@@ -451,15 +453,19 @@ namespace Orts.Viewer3D
             var weather = viewer.Simulator.Weather;
             RainStrength = PrecipitationViewer.LiquidRainStrength(weather);
             FogVisibilityM = viewer.World.WeatherControl.GetSceneFogVisibility(visibility, ClockTime,
-                RainStrength, out float rainFogBlend);
+                RainStrength, out float rainFogBlend, out Vector4 morningExtinction);
             RainAtmosphere = RainStrength * rainFogBlend;
             OvercastFactor = viewer.Settings.UseMSTSEnv ? viewer.World.MSTSSky.mstsskyovercastFactor : weather.CloudCoverFactor;
             OvercastFactor = MathHelper.Lerp(OvercastFactor, 1f, RainStrength);
-            PrecipitationIntensity = weather.PrecipitationIntensityPPSPM2;
             lightningMaterials = viewer.MaterialManager;
             Lightning = lightningMaterials.Lightning.Update(viewer.Simulator.GameTime, RainStrength, viewer.Camera);
             fogLightDensity = FogWeather.DensityAtVisibility(FogVisibilityM);
             fogLightDaylight = MathHelper.SmoothStep(0f, 1f, (SolarDirection.Y + 0.05f) / 0.20f);
+            MorningFogExtinction = morningExtinction;
+            SunAtmosphere = new SolarAtmosphere(ClockTime, SolarDirection.Y, OvercastFactor, FogVisibilityM,
+                weather.PrecipitationIntensityPPSPM2);
+            if (SunAtmosphere.SunStrength > 0.001f)
+                XNASunShaftFoot = viewer.GetSunShaftFoot(SolarDirection);
 
             if (ShadowMapMaterial == null)
                 ShadowMapMaterial = (ShadowMapMaterial)viewer.MaterialManager.Load("ShadowMap");
@@ -850,6 +856,11 @@ namespace Orts.Viewer3D
         {
             if (RenderSurfaceMaterial != null)
             {
+                PostProcessor ??= new PostProcessor(graphicsDevice);
+                PostProcessor.Prepare(RenderSurface, SolarDirection, XNACameraView, XNACameraProjection, SunAtmosphere);
+                bool sunShadowsAvailable = Game.Settings.DynamicShadows && RenderProcess.ShadowMapCount > 0 && ShadowMapMaterial != null;
+                PostProcessor.SetSunOcclusion(XNACameraLocation, XNASunShaftFoot, XNACameraView, sunShadowsAvailable ? ShadowMap : null,
+                    sampledShadowProjections, RenderProcess.ShadowMapLimit);
                 graphicsDevice.SetRenderTarget(RenderSurface);
             }
 
@@ -858,6 +869,7 @@ namespace Orts.Viewer3D
                 if (logging) Console.WriteLine("  DrawSimple (Distant Mountains) {");
                 graphicsDevice.Clear(ClearOptions.Target | ClearOptions.DepthBuffer | ClearOptions.Stencil, Color.Transparent, 1, 0);
                 DrawSequencesDistantMountains(graphicsDevice, logging);
+                PostProcessor?.MarkDistantOccluders(RenderSurface);
                 if (logging) Console.WriteLine("  }");
                 if (logging) Console.WriteLine("  DrawSimple {");
                 graphicsDevice.Clear(ClearOptions.DepthBuffer, Color.Transparent, 1, 0);
@@ -874,15 +886,13 @@ namespace Orts.Viewer3D
 
             if (RenderSurfaceMaterial != null)
             {
-                if (PostProcessor == null)
-                    PostProcessor = new PostProcessor(graphicsDevice);
-
+                PostProcessor.WriteSceneMask(RenderSurface, XNACameraProjection);
                 graphicsDevice.SetRenderTarget(null);
                 graphicsDevice.Clear(ClearOptions.Target | ClearOptions.DepthBuffer | ClearOptions.Stencil, Color.Transparent, 1, 0);
 
                 if (PostProcessor.IsReady)
                 {
-                    PostProcessor.Draw(RenderSurface, SolarDirection, XNACameraView, XNACameraProjection, ClockTime, OvercastFactor, FogVisibilityM, PrecipitationIntensity);
+                    PostProcessor.Draw(RenderSurface);
                 }
                 else
                 {

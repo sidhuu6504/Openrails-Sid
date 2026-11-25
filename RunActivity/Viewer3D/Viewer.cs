@@ -126,6 +126,7 @@ namespace Orts.Viewer3D
         public bool MilepostUnitsMetric { get; private set; }
         // Cameras
         public Camera Camera { get; set; } // Current camera
+        WorldLocation? sunShaftFoot;
         public Camera AbovegroundCamera { get; private set; } // Previous camera for when automatically switching to cab.
         /// <summary>
         /// Camera #1, 2D cab. Swaps with <see cref="ThreeDimCabCamera"/> with Alt+1.
@@ -929,6 +930,30 @@ namespace Orts.Viewer3D
             {
                 TrainCarOperationsWebpage.handleReceiveAndSend();
             }
+        }
+
+        internal Vector3 GetSunShaftFoot(Vector3 sunDirection)
+        {
+            var eye = Camera.CameraWorldLocation;
+            if (!sunShaftFoot.HasValue || WorldLocation.GetDistanceSquared2D(eye, sunShaftFoot.Value) > 290f * 290f)
+            {
+                // Keep a world-space anchor when the view turns or the camera changes height.
+                var foot = eye;
+                foot.Location.X += 32f * sunDirection.X;
+                foot.Location.Z -= 32f * sunDirection.Z;
+                foot.Normalize();
+                if (Tiles.GetTile(foot.TileX, foot.TileZ) != null)
+                {
+                    foot.Location.Y = Tiles.GetElevation(foot);
+                    sunShaftFoot = foot;
+                }
+                else
+                {
+                    foot.Location.Y -= 2f;
+                    return Camera.XnaLocation(foot);
+                }
+            }
+            return Camera.XnaLocation(sunShaftFoot.Value);
         }
 
         private void LoadDefectCarSound(TrainCar car, string filename)
