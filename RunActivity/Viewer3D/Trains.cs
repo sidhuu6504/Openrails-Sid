@@ -140,8 +140,18 @@ namespace Orts.Viewer3D
         public void PrepareFrame(RenderFrame frame, ElapsedTime elapsedTime)
         {
             var cars = Cars;
-            foreach (var car in cars.Values)
-                car.PrepareFrame(frame, elapsedTime);
+            try
+            {
+                foreach (var car in cars.Values)
+                {
+                    frame.TrainShadowOwner = RenderFrame.ShadowOwnerFor(car.Car.Train ?? (object)car.Car);
+                    car.PrepareFrame(frame, elapsedTime);
+                }
+            }
+            finally
+            {
+                frame.TrainShadowOwner = 0;
+            }
             // Do the lights separately for proper alpha sorting
             foreach (var car in cars.Values)
                 car.lightDrawer?.PrepareFrame(frame, elapsedTime);

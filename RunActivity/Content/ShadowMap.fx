@@ -26,6 +26,7 @@
 float4x4 WorldViewProjection;  // model -> world -> view -> projection
 float3   SideVector;
 float    ImageBlurStep;  // = 1 / shadow map texture width and height
+float4   Caster; // object ID, wire expansion in metres, owner-aware map enabled, alpha cutoff
 texture  ImageTexture;
 
 sampler ImageSampler = sampler_state
@@ -73,7 +74,7 @@ struct VERTEX_INPUT_BLUR
 struct VERTEX_OUTPUT
 {
 	float4 Position       : POSITION;
-	float3 TexCoord_Depth : TEXCOORD0;
+	float4 TexCoord_Depth : TEXCOORD0;
 };
 
 struct VERTEX_OUTPUT_BLUR
@@ -90,14 +91,18 @@ VERTEX_OUTPUT VSShadowMap(in VERTEX_INPUT In)
 {
 	VERTEX_OUTPUT Out = (VERTEX_OUTPUT)0;
 
+	float instanceIndex = 0;
 	if (determinant(In.Instance) != 0) {
+		instanceIndex = In.Instance[3][3];
+		In.Instance[3][3] = 1;
 		In.Position = mul(In.Position, transpose(In.Instance));
-		In.Normal = mul(In.Normal, (float3x3)transpose(In.Instance));
 	}
 
+	In.Position.xyz += In.Normal * Caster.y;
 	Out.Position = mul(In.Position, WorldViewProjection);
 	Out.TexCoord_Depth.xy = In.TexCoord;
 	Out.TexCoord_Depth.z = Out.Position.z;
+	Out.TexCoord_Depth.w = instanceIndex > 1 ? instanceIndex - 1 : Caster.x;
 
 	return Out;
 }
@@ -119,6 +124,7 @@ VERTEX_OUTPUT VSShadowMapForest(in VERTEX_INPUT_FOREST In)
 	Out.Position = mul(In.Position, WorldViewProjection);
 	Out.TexCoord_Depth.xy = In.TexCoord;
 	Out.TexCoord_Depth.z = Out.Position.z;
+	Out.TexCoord_Depth.w = Caster.x;
 
 	return Out;
 }
@@ -157,10 +163,11 @@ float4 PSShadowMap(in VERTEX_OUTPUT In) : COLOR0
 {
 	float alpha = tex2D(ImageSampler, In.TexCoord_Depth.xy).a;
 	
-	if(alpha < 0.25)
-		discard;
+	clip(alpha - Caster.w);
 	
-	return float4(In.TexCoord_Depth.z, In.TexCoord_Depth.z * In.TexCoord_Depth.z, 0, 0);
+	float depth = In.TexCoord_Depth.z;
+	float ownerOrMoment = Caster.z > 0 ? In.TexCoord_Depth.w / 65535 : depth * depth;
+	return float4(depth, ownerOrMoment, 0, 0);
 }
 
 float4 PSShadowMapBlocker() : COLOR0

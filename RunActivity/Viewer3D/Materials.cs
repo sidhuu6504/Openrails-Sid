@@ -1047,6 +1047,7 @@ namespace Orts.Viewer3D
                     shader.SetMatrix(item.XNAMatrix, ref XNAViewMatrix, ref XNAProjectionMatrix);
                     shader.ZBias = item.RenderPrimitive.ZBias;
                     shader.SetSignalCastReceiver(item.Flags);
+                    shader.SetShadowReceiver(item.ShadowOwner, (item.Flags & ShapeFlags.Train) != 0 && CastsShadow);
                     shader.Parameters["CabRainPaneCount"]?.SetValue(0);
                     if (item.RainDraw is CabRain.DrawState rain && GetBlending() && !graphicsDevice.DepthStencilState.DepthBufferWriteEnable)
                         rain.Rain.Bind(shader, graphicsDevice, TexturePath, rain.CabWorld);
@@ -1065,6 +1066,7 @@ namespace Orts.Viewer3D
                 }
             }
             shader.SetSignalCastReceiver(ShapeFlags.None);
+            shader.SetShadowReceiver(0);
             shader.Parameters["CabRainPaneCount"]?.SetValue(0);
         }
 
@@ -1098,6 +1100,11 @@ namespace Orts.Viewer3D
             //     1 bit of alpha - only blend if the alpha test wasn't requested
             //     >1 bit of alpha - always blend
         }
+
+        internal bool CastsShadow => (Options & SceneryMaterialOptions.AlphaBlendingMask) != SceneryMaterialOptions.AlphaBlendingAdd;
+        internal bool DoubleSidedShadow => (Options & (SceneryMaterialOptions.AlphaTest | SceneryMaterialOptions.AlphaBlendingMask)) != 0 ||
+            (Options & SceneryMaterialOptions.ShaderMask) == SceneryMaterialOptions.ShaderVegetation;
+        internal float ShadowAlphaCutoff => DoubleSidedShadow ? 0.5f : 0.78f;
 
         public override Texture2D GetShadowTexture()
         {
@@ -1160,6 +1167,15 @@ namespace Orts.Viewer3D
         IEnumerator<EffectPass> ShaderPasses;
         IEnumerator<EffectPass> ShaderPassesBlur;
         VertexBuffer BlurVertexBuffer;
+        Mode currentMode;
+        bool useOwners;
+        float wireExpansion;
+
+        internal void ConfigureCasters(bool owners, float mapExtent, int resolution)
+        {
+            useOwners = owners;
+            wireExpansion = MathHelper.Clamp(0.45f * mapExtent / resolution - 0.009f, 0f, 0.025f);
+        }
 
         public enum Mode
         {
@@ -1183,6 +1199,7 @@ namespace Orts.Viewer3D
 
         public void SetState(GraphicsDevice graphicsDevice, Mode mode)
         {
+            currentMode = mode;
             var shader = Viewer.MaterialManager.ShadowMapShader;
             shader.CurrentTechnique = shader.Techniques[mode == Mode.Forest ? "ShadowMapForest" : mode == Mode.Blocker ? "ShadowMapBlocker" : "ShadowMap"];
             if (ShaderPassesShadowMap == null) ShaderPassesShadowMap = shader.Techniques["ShadowMap"].Passes.GetEnumerator();
@@ -1205,7 +1222,13 @@ namespace Orts.Viewer3D
                 foreach (var item in renderItems)
                 {
                     var wvp = item.XNAMatrix * viewproj;
+                    var isWire = (item.Flags & ShapeFlags.Wire) != 0;
+                    var doubleSided = isWire || item.Material is SceneryMaterial scenery && scenery.DoubleSidedShadow;
+                    graphicsDevice.RasterizerState = currentMode == Mode.Blocker ? RasterizerState.CullClockwise :
+                        doubleSided || currentMode == Mode.Forest ? RasterizerState.CullNone : RasterizerState.CullCounterClockwise;
                     shader.SetData(ref wvp, item.Material.GetShadowTexture());
+                    shader.SetCaster(item.ShadowOwner, isWire ? wireExpansion : 0f, useOwners,
+                        item.Material is SceneryMaterial surface ? surface.ShadowAlphaCutoff : 0.5f);
                     ShaderPasses.Current.Apply();
                     // SamplerStates can only be set after the ShaderPasses.Current.Apply().
                     graphicsDevice.SamplerStates[0] = item.Material.GetShadowTextureAddressMode();
