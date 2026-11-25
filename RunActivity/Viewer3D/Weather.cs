@@ -43,6 +43,10 @@ namespace Orts.Viewer3D
         const float EveningDensity = 0.18f;
         const float LateEveningDensity = 0.35f;
         const float OvernightDensity = 0.60f;
+        const float LateMorningDensity = 0.16f;
+        internal const float MorningFadeStartHour = 8.75f;
+        internal const float MorningFadeEndHour = 9.25f;
+        internal const float PeakMorningMistExtinction = 0.00075f;
 
         internal static float DensityAtVisibility(float visibilityM)
         {
@@ -55,15 +59,15 @@ namespace Orts.Viewer3D
 
         internal static float ScheduledDensity(double clockTime)
         {
-            double hours = (clockTime / 3600d) % 24d;
-            if (hours < 0d)
-                hours += 24d;
+            double hours = ClockHours(clockTime);
 
             // Ease into and out of each plateau, including across midnight.
             return hours switch
             {
                 < 5.5d => OvernightDensity,
-                < 8.5d => MathHelper.SmoothStep(OvernightDensity, 0f, (float)((hours - 5.5d) / 3d)),
+                < MorningFadeStartHour => MathHelper.SmoothStep(OvernightDensity, LateMorningDensity, (float)((hours - 5.5d) / 2.75d)),
+                < MorningFadeEndHour => MathHelper.SmoothStep(LateMorningDensity, 0f,
+                    (float)((hours - MorningFadeStartHour) / (MorningFadeEndHour - MorningFadeStartHour))),
                 < 17.75d => 0f,
                 < 18d => MathHelper.SmoothStep(0f, EveningDensity, (float)((hours - 17.75d) * 4d)),
                 < 19.75d => EveningDensity,
@@ -73,8 +77,11 @@ namespace Orts.Viewer3D
             };
         }
 
-        internal static float WithSchedule(float visibilityM, double clockTime)
+        static double ClockHours(double seconds) => (seconds / 3600d % 24d + 24d) % 24d;
+
+        internal static float WithSchedule(float visibilityM, double clockTime, out Vector4 morningExtinction)
         {
+            morningExtinction = Vector4.Zero;
             float density = ScheduledDensity(clockTime);
             if (density <= 0f)
                 return visibilityM;
@@ -85,7 +92,18 @@ namespace Orts.Viewer3D
 
             // Blend optical depth from the route's clear-weather baseline as the fog lifts or first forms.
             float blend = MathHelper.SmoothStep(0f, 1f, density / 0.08f);
-            return 1f / MathHelper.Lerp(1f / visibilityM, 1f / scheduledVisibility, blend);
+            float visibilityWithSchedule = 1f / MathHelper.Lerp(1f / visibilityM, 1f / scheduledVisibility, blend);
+            double hours = ClockHours(clockTime);
+            if (hours >= 5.5d && hours < MorningFadeEndHour)
+            {
+                float transition = MathHelper.SmoothStep(0f, 1f, (float)((hours - 5.5d) * 3d)) * blend;
+                float morningStrength = MathHelper.Clamp((DensityAtVisibility(visibilityWithSchedule) -
+                    DensityAtVisibility(visibilityM)) / OvernightDensity, 0f, 1f);
+                // Keep some moisture nearby for visible scattering, with most extinction building in the distance.
+                morningExtinction = new Vector4(transition, 1f / visibilityM,
+                    PeakMorningMistExtinction * morningStrength, 0.0055f * morningStrength);
+            }
+            return visibilityWithSchedule;
         }
     }
 
@@ -96,15 +114,17 @@ namespace Orts.Viewer3D
         public readonly Weather Weather;
         bool manualFogOverride;
 
-        internal float GetFogVisibility(float visibilityM, double clockTime)
+        internal float GetFogVisibility(float visibilityM, double clockTime, out Vector4 morningExtinction)
         {
+            morningExtinction = Vector4.Zero;
             float weatherVisibility = float.IsFinite(visibilityM) && visibilityM > 0f ? visibilityM : 10000f;
-            return manualFogOverride || MPManager.IsMultiPlayer() ? weatherVisibility : FogWeather.WithSchedule(weatherVisibility, clockTime);
+            return manualFogOverride || MPManager.IsMultiPlayer() ? weatherVisibility :
+                FogWeather.WithSchedule(weatherVisibility, clockTime, out morningExtinction);
         }
 
         internal float BeginManualFogAdjustment(float visibilityM)
         {
-            float currentVisibility = GetFogVisibility(visibilityM, Viewer.Simulator.ClockTime);
+            float currentVisibility = GetFogVisibility(visibilityM, Viewer.Simulator.ClockTime, out _);
             manualFogOverride = true;
             return currentVisibility;
         }

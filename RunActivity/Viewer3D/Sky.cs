@@ -138,8 +138,8 @@ namespace Orts.Viewer3D
          * so that it passes closer over the camera but still extends beyond
          * the horizon by the same amount.
          *
-         * The sky dome is the top hemisphere of a globe, plus an extension
-         * below the horizon to ensure we never get to see the edge. Both the
+         * The sky surrounds the camera so elevated and downward views cannot
+         * see a dome edge. Clouds still end just below the horizon. Both the
          * rotational (sides) and horizontal/vertical (steps) segments are
          * split so that the center angles are `DomeComponentDegrees`.
          *
@@ -151,21 +151,24 @@ namespace Orts.Viewer3D
 
         const int DomeSides = 360 / TuneDomeComponentDegrees;
         const int DomeStepsMain = 90 / TuneDomeComponentDegrees;
-        const int DomeStepsExtra = 1;
-        const int DomeSteps = DomeStepsMain + DomeStepsExtra;
-        const int DomePrimitives = (2 * DomeSides * DomeSteps) - DomeSides;
-        const int DomeVertices = 1 + (DomeSides * DomeSteps);
-        const int DomeIndexes = 3 * DomePrimitives;
+        const int CloudStepsExtra = 1;
+        const int CloudSteps = DomeStepsMain + CloudStepsExtra;
+        const int SkySteps = DomeStepsMain * 2;
+        const int SkyPrimitives = (2 * DomeSides * SkySteps) - DomeSides;
+        const int CloudPrimitives = (2 * DomeSides * CloudSteps) - DomeSides;
+        const int SkyVertices = 1 + DomeSides * SkySteps;
+        const int CloudVertices = 1 + DomeSides * CloudSteps;
+        const int SkyIndexes = 3 * SkyPrimitives;
 
         const int MoonPrimitives = 2;
         const int MoonVertices = 4;
         const int MoonIndexes = 3 * MoonPrimitives;
 
-        const int VertexCount = (2 * DomeVertices) + MoonVertices;
-        const int IndexCount = DomeIndexes + MoonIndexes;
+        const int VertexCount = SkyVertices + CloudVertices + MoonVertices;
+        const int IndexCount = SkyIndexes + MoonIndexes;
 
         // Calculate the height of the dome from top to bottom of extra steps (below horizon)
-        static readonly float DomeHeightM = RadiusM * (float)(1 + Math.Sin(MathHelper.ToRadians(DomeStepsExtra * TuneDomeComponentDegrees)));
+        static readonly float DomeHeightM = RadiusM * (float)(1 + Math.Sin(MathHelper.ToRadians(CloudStepsExtra * TuneDomeComponentDegrees)));
         static readonly float CloudsFlatness = 1 - ((RadiusM - CloudsAltitudeM) / DomeHeightM);
         static readonly float CloudsOffsetM = CloudsAltitudeM - (RadiusM * CloudsFlatness);
 
@@ -182,8 +185,8 @@ namespace Orts.Viewer3D
             IndexList = new short[IndexCount];
             var vertexIndex = 0;
             var indexIndex = 0;
-            InitializeDomeVertexList(ref vertexIndex, RadiusM);
-            InitializeDomeVertexList(ref vertexIndex, RadiusM, CloudsFlatness, CloudsOffsetM);
+            InitializeDomeVertexList(ref vertexIndex, RadiusM, SkySteps);
+            InitializeDomeVertexList(ref vertexIndex, RadiusM, CloudSteps, CloudsFlatness, CloudsOffsetM);
             InitializeDomeIndexList(ref indexIndex);
             InitializeMoonLists(ref vertexIndex, ref indexIndex);
             Debug.Assert(vertexIndex == VertexCount, $"Did not initialize all verticies; expected {VertexCount}, got {vertexIndex}");
@@ -212,26 +215,26 @@ namespace Orts.Viewer3D
                         PrimitiveType.TriangleList,
                         baseVertex: 0,
                         startIndex: 0,
-                        primitiveCount: DomePrimitives);
+                        primitiveCount: SkyPrimitives);
                     break;
                 case SkyElement.Moon:
                     graphicsDevice.DrawIndexedPrimitives(
                         PrimitiveType.TriangleList,
-                        baseVertex: DomeVertices * 2,
-                        startIndex: DomeIndexes,
+                        baseVertex: SkyVertices + CloudVertices,
+                        startIndex: SkyIndexes,
                         primitiveCount: MoonPrimitives);
                     break;
                 case SkyElement.Clouds:
                     graphicsDevice.DrawIndexedPrimitives(
                         PrimitiveType.TriangleList,
-                        baseVertex: DomeVertices,
+                        baseVertex: SkyVertices,
                         startIndex: 0,
-                        primitiveCount: DomePrimitives);
+                        primitiveCount: CloudPrimitives);
                     break;
             }
         }
 
-        void InitializeDomeVertexList(ref int index, float radius, float flatness = 1, float offset = 0)
+        void InitializeDomeVertexList(ref int index, float radius, int steps, float flatness = 1, float offset = 0)
         {
             // Single vertex at zenith
             VertexList[index].Position = new Vector3(0, (radius * flatness) + offset, 0);
@@ -239,7 +242,7 @@ namespace Orts.Viewer3D
             VertexList[index].TextureCoordinate = new Vector2(0.5f, 0.5f);
             index++;
 
-            for (var step = 1; step <= DomeSteps; step++)
+            for (var step = 1; step <= steps; step++)
             {
                 var stepCos = (float)Math.Cos(MathHelper.ToRadians(90f * step / DomeStepsMain));
                 var stepSin = (float)Math.Sin(MathHelper.ToRadians(90f * step / DomeStepsMain));
@@ -277,7 +280,7 @@ namespace Orts.Viewer3D
                 IndexList[index++] = (short)(1 + ((side + 0) % DomeSides));
             }
 
-            for (var step = 1; step < DomeSteps; step++)
+            for (var step = 1; step < SkySteps; step++)
             {
                 for (var side = 0; side < DomeSides; side++)
                 {
@@ -332,6 +335,8 @@ namespace Orts.Viewer3D
         readonly Texture2D MoonTexture;
         readonly Texture2D MoonMask;
         readonly Texture2D CloudTexture;
+        readonly EffectTechnique skyTechnique;
+        readonly EffectTechnique cloudTechnique;
         readonly IEnumerator<EffectPass> ShaderPassesSky;
         readonly IEnumerator<EffectPass> ShaderPassesMoon;
         readonly IEnumerator<EffectPass> ShaderPassesClouds;
@@ -349,9 +354,12 @@ namespace Orts.Viewer3D
             MoonMask = SharedTextureManager.LoadInternal(Viewer.RenderProcess.GraphicsDevice, System.IO.Path.Combine(Viewer.ContentPath, "MoonMask.png"));
             CloudTexture = SharedTextureManager.LoadInternal(Viewer.RenderProcess.GraphicsDevice, System.IO.Path.Combine(Viewer.ContentPath, "Clouds01.png"));
 
-            ShaderPassesSky = SkyShader.Techniques["Sky"].Passes.GetEnumerator();
+            bool hiDef = Viewer.RenderProcess.GraphicsDevice.GraphicsProfile == GraphicsProfile.HiDef;
+            skyTechnique = (hiDef ? SkyShader.Techniques["SkySunrise"] : null) ?? SkyShader.Techniques["Sky"];
+            cloudTechnique = (hiDef ? SkyShader.Techniques["CloudsSunrise"] : null) ?? SkyShader.Techniques["Clouds"];
+            ShaderPassesSky = skyTechnique.Passes.GetEnumerator();
             ShaderPassesMoon = SkyShader.Techniques["Moon"].Passes.GetEnumerator();
-            ShaderPassesClouds = SkyShader.Techniques["Clouds"].Passes.GetEnumerator();
+            ShaderPassesClouds = cloudTechnique.Passes.GetEnumerator();
 
             SkyShader.SkyMapTexture = SkyTexture;
             SkyShader.StarMapTexture = StarTextureN;
@@ -383,7 +391,7 @@ namespace Orts.Viewer3D
             SkyShader.SetViewMatrix(ref XNAViewMatrix);
 
             // Sky dome
-            SkyShader.CurrentTechnique = SkyShader.Techniques["Sky"];
+            SkyShader.CurrentTechnique = skyTechnique;
             Viewer.World.Sky.Primitive.Element = SkyPrimitive.SkyElement.Sky;
             graphicsDevice.BlendState = BlendState.Opaque;
             graphicsDevice.DepthStencilState = DepthStencilState.None;
@@ -419,7 +427,7 @@ namespace Orts.Viewer3D
             }
 
             // Clouds
-            SkyShader.CurrentTechnique = SkyShader.Techniques["Clouds"];
+            SkyShader.CurrentTechnique = cloudTechnique;
             Viewer.World.Sky.Primitive.Element = SkyPrimitive.SkyElement.Clouds;
             graphicsDevice.RasterizerState = RasterizerState.CullCounterClockwise;
 

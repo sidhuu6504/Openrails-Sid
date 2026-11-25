@@ -491,7 +491,7 @@ namespace Orts.Viewer3D
             return Viewer.Catalog.GetPluralStringFmt("{0:F0} material", "{0:F0} materials", Materials.Keys.Count);
         }
 
-        static readonly Vector3 DayFogColor = new Vector3(0.647f, 0.651f, 0.655f);
+        static readonly Vector3 DayFogColor = new Vector3(0.82f, 0.83f, 0.84f);
         static readonly Vector3 NightFogColor = new Vector3(0.05f);
         static readonly Vector3 DenseNightFogTint = new Vector3(0.15f, 0.157f, 0.17f);
 
@@ -672,6 +672,15 @@ namespace Orts.Viewer3D
             // Even at maximum night fog, leave some contrast in the first few metres.
             float sceneFogDepth = MathHelper.Lerp(visibility, MathF.Max(visibility, 28f), 1f - daylight);
             SceneryShader.Overcast = overcast;
+            var sunlight = frame.SunAtmosphere;
+            float sunriseHaze = sunlight.Sunrise * MathHelper.SmoothStep(0.34f, 1f, sunlight.Haze / 0.55f);
+            SceneryShader.Parameters["TwilightFog"]?.SetValue(new Vector2(
+                sunriseHaze, sunlight.Sunset));
+            SceneryShader.Parameters["MorningFogExtinction"]?.SetValue(frame.MorningFogExtinction);
+            float morningMist = frame.MorningFogExtinction.Z / FogWeather.PeakMorningMistExtinction;
+            SceneryShader.Parameters["MorningMistStrength"]?.SetValue(morningMist);
+            SkyShader.Parameters["MorningMistStrength"]?.SetValue(morningMist * frame.MorningFogExtinction.X);
+            SkyShader.Parameters["Sunrise"]?.SetValue(new Vector2(sunriseHaze, sunlight.Sunrise));
             SceneryShader.SetFog(sceneFogDepth, ref fogColor);
             ParticleEmitterShader.SetFog(sceneFogDepth, ref fogColor);
             SkyShader.SetFog(visibility, ref fogColor, 1f - daylight);

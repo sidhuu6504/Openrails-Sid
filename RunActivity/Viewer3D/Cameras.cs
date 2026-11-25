@@ -84,6 +84,24 @@ namespace Orts.Viewer3D
         // We need to allow different cameras to have different near planes.
         public virtual float NearPlane { get { return 1.0f; } }
 
+        protected bool TryGetTerrainElevation(WorldLocation location, out float elevation)
+        {
+            if (Viewer.Tiles.GetTile(location.TileX, location.TileZ) == null)
+            {
+                elevation = 0f;
+                return false;
+            }
+
+            elevation = Viewer.Tiles.GetElevation(location);
+            return float.IsFinite(elevation);
+        }
+
+        protected void KeepCameraAboveTerrain(float elevation)
+        {
+            // Keep the near clip plane clear of the ground even when looking down.
+            cameraLocation.Location.Y = Math.Max(cameraLocation.Location.Y, elevation + NearPlane + 0.2f);
+        }
+
         public float ReplaySpeed { get; set; }
         const int SpeedFactorFastSlow = 8;  // Use by GetSpeed
         protected const float SpeedAdjustmentForRotation = 0.1f;
@@ -641,17 +659,28 @@ namespace Orts.Viewer3D
     {
         const float maxCameraHeight = 1000f;
         const float ZoomFactor = 2f;
+        bool startedInTunnel;
 
         public override string Name { get { return Viewer.Catalog.GetString("Free"); } }
 
         public FreeRoamCamera(Viewer viewer, Camera previousCamera)
             : base(viewer, previousCamera)
         {
+            // A free camera opened from a train inside a tunnel can start below the surface.
+            startedInTunnel = previousCamera is FreeRoamCamera freeCamera && freeCamera.startedInTunnel;
+            if (previousCamera?.AttachedCar is TrainCar car)
+            {
+                var trainLocation = car.WorldPosition.WorldLocation;
+                startedInTunnel = car.CarTunnelData.FrontPositionBeyondStartOfTunnel.HasValue &&
+                    TryGetTerrainElevation(trainLocation, out float ground) &&
+                    trainLocation.Location.Y + TerrainAltitudeMargin < ground;
+            }
         }
 
         public void SetLocation(WorldLocation location)
         {
             cameraLocation = location;
+            startedInTunnel = false;
         }
 
         public override void Reset()
@@ -785,6 +814,13 @@ namespace Orts.Viewer3D
                         ZoomIn(replaySpeedZ);
                     }
                 }
+            }
+            if (TryGetTerrainElevation(cameraLocation, out float ground))
+            {
+                if (cameraLocation.Location.Y >= ground)
+                    startedInTunnel = false;
+                if (!startedInTunnel)
+                    KeepCameraAboveTerrain(ground);
             }
             UpdateListener();
         }
@@ -1403,6 +1439,11 @@ namespace Orts.Viewer3D
                 LookedAtPosition.XNAMatrix = attachedCar.SuperElevationInverseMatrix * attachedCar.VibrationInverseMatrix * LookedAtPosition.XNAMatrix;
             }
             UpdateLocation(LookedAtPosition);
+            var trainLocation = LookedAtPosition.WorldLocation;
+            if (TryGetTerrainElevation(trainLocation, out float trainGround) &&
+                trainLocation.Location.Y + TerrainAltitudeMargin >= trainGround &&
+                TryGetTerrainElevation(cameraLocation, out float cameraGround))
+                KeepCameraAboveTerrain(cameraGround);
             UpdateListener();
         }
 

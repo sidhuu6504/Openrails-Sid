@@ -221,8 +221,8 @@ void _VSLightsAndShadows(uniform bool ShaderModel3, in float4 InPosition, inout 
 	// Headlight lighting
 	Out.LightDir_Fog.xyz = mul(InPosition, World).xyz - HeadlightPosition.xyz;
 
-	// Fog fading
-	Out.LightDir_Fog.w = (2.0 / (1.0 + exp(length(Out.Position.xyz) * Fog.a * -2.0))) - 1.0;
+	// Optical distance is independent of the camera's pitch, yaw and zoom.
+	Out.LightDir_Fog.w = (2.0 / (1.0 + exp(length(Out.RelPosition.xyz) * Fog.a * -2.0))) - 1.0;
 
 	// Absolute position for shadow mapping
 	if (ShaderModel3) {
@@ -612,9 +612,37 @@ void _PSApplyHeadlights(inout float3 Color, in float3 OriginalColor, in VERTEX_O
 }
 
 // Applies distance fog to the pixel.
+#include "SunriseFog.fxh"
+
+float2 TwilightFog; // sunrise haze, sunset glow
+float4 MorningFogExtinction; // transition, route fog, near mist, distant fog
+float MorningMistStrength;
+
 void _PSApplyFog(inout float3 Color, in VERTEX_OUTPUT In)
 {
-	Color = lerp(Color, Fog.rgb, In.LightDir_Fog.w);
+    float3 fogColor = Fog.rgb;
+    float fogWeight = In.LightDir_Fog.w;
+    [branch]
+    if (TwilightFog.x + TwilightFog.y + MorningFogExtinction.x > 0.001)
+    {
+        float distanceM = max(length(In.RelPosition.xyz), 0.0001);
+        float3 viewDirection = In.RelPosition.xyz / distanceM;
+        // Evaluate the warm haze per pixel to avoid a color seam on large terrain triangles.
+        fogWeight = (2.0 / (1.0 + exp(-2.0 * distanceM * Fog.a))) - 1.0;
+        [branch]
+        if (MorningFogExtinction.x > 0.001)
+        {
+            fogWeight = lerp(fogWeight, MorningFogOpacity(distanceM, MorningFogExtinction.yzw, MorningMistStrength),
+                MorningFogExtinction.x);
+            fogColor = MorningMistColor(fogColor, MorningMistStrength * MorningFogExtinction.x);
+        }
+        float sunward = smoothstep(0.1, 0.98, dot(viewDirection, LightVector_ZFar.xyz));
+        float lowSky = exp2(-max(0.0, viewDirection.y) * 3.0);
+        fogColor = SunriseFogColor(fogColor, viewDirection, LightVector_ZFar.xyz, TwilightFog.x);
+        fogColor = lerp(fogColor, float3(0.77, 0.43, 0.33),
+            TwilightFog.y * (0.20 + 0.27 * sunward) * lowSky);
+    }
+    Color = lerp(Color, fogColor, fogWeight);
 }
 
 void _PSSceneryFade(inout float4 Color, in VERTEX_OUTPUT In)
