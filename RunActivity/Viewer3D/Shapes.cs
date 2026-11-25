@@ -266,6 +266,9 @@ namespace Orts.Viewer3D
         Interior = 4,
         SignalHousing = 8,
         PassengerCoach = 16,
+        Train = 32,
+        Wire = 64,
+        RoofEquipment = 128,
         // NOTE: Use powers of 2 for values!
     }
 
@@ -373,7 +376,11 @@ namespace Orts.Viewer3D
 
             var matricies = new Matrix[shapes.Count];
             for (var i = 0; i < shapes.Count; i++)
+            {
                 matricies[i] = matrix * shapes[i].Location.XNAMatrix * Matrix.CreateTranslation(-Location.Location.X, -Location.Location.Y, Location.Location.Z);
+                if (Viewer.GraphicsDevice.GraphicsProfile == GraphicsProfile.HiDef)
+                    matricies[i].M44 = RenderFrame.ShadowOwnerFor(shapes[i].Location) + 1; // Owner ID carried in the affine matrix's constant component.
+            }
 
             return matricies;
         }
@@ -384,6 +391,8 @@ namespace Orts.Viewer3D
             var dTileZ = Location.TileZ - Viewer.Camera.TileZ;
             var mstsLocation = Location.Location + new Vector3(dTileX * 2048, 0, dTileZ * 2048);
             var xnaMatrix = Matrix.CreateTranslation(mstsLocation.X, mstsLocation.Y, -mstsLocation.Z);
+            if (!Viewer.Camera.InFov(mstsLocation, ObjectRadius) && !frame.CanCastShadow(mstsLocation, ObjectRadius, Flags))
+                return;
             foreach (var primitive in Primitives)
                 if (primitive.SubObjectIndex != 1 || !HasNightSubObj || Viewer.MaterialManager.sunDirection.Y < 0)
                     frame.AddAutoPrimitive(mstsLocation, ObjectRadius, ObjectViewingDistance, primitive.Material, primitive, RenderPrimitiveGroup.World, ref xnaMatrix, Flags);
@@ -2063,6 +2072,7 @@ namespace Orts.Viewer3D
 
         // This data is common to all instances of the shape
         public List<string> MatrixNames = new List<string>();
+        bool[] roofEquipmentNodes;
         public List<string> ImageNames; // Names of textures without paths or file extensions
         public Matrix[] Matrices = new Matrix[0];  // the original natural pose for this shape - shared by all instances
         public animations Animations;
@@ -2411,7 +2421,17 @@ namespace Orts.Viewer3D
             Matrices = new Matrix[matrixCount];
             for (var i = 0; i < matrixCount; ++i)
             {
-                MatrixNames.Add(sFile.shape.matrices[i].Name.ToUpper());
+                var name = sFile.shape.matrices[i].Name;
+                MatrixNames.Add(name.ToUpper());
+                if (name.StartsWith("PANTO", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("INSULATOR", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("ROOFINSULATOR", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("ROOFHORN", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("ROOFANTENNA", StringComparison.OrdinalIgnoreCase))
+                {
+                    roofEquipmentNodes ??= new bool[matrixCount];
+                    roofEquipmentNodes[i] = true;
+                }
                 Matrices[i] = XNAMatrixFromMSTS(sFile.shape.matrices[i]);
             }
             Animations = sFile.shape.animations;
@@ -2940,15 +2960,19 @@ namespace Orts.Viewer3D
             xnaDTileTranslation.M43 -= dTileZ * 2048;
             var rain = (flags & ShapeFlags.Interior) != 0 && frame.ActiveCabRain?.HasVisibleWater == true
                 ? new CabRain.DrawState(frame.ActiveCabRain, xnaDTileTranslation) : null;
+            var isTrain = (flags & ShapeFlags.Train) != 0;
+            var interior = (flags & ShapeFlags.Interior) != 0;
+            var equipmentNodes = isTrain && !interior ? roofEquipmentNodes : null;
+            var shadowOwner = isTrain && frame.TrainShadowOwner != 0
+                ? frame.TrainShadowOwner : RenderFrame.ShadowOwnerFor(location);
 
             foreach (var lodControl in LodControls)
             {
                 // Start with the furthest away distance, then look for a nearer one in range of the camera.
                 var displayDetailLevel = lodControl.DistanceLevels.Length - 1;
 
-                // If this LOD group is not in the FOV, skip the whole LOD group.
-                // TODO: This might imair some shadows.
-                if (!Viewer.Camera.InFov(mstsLocation, lodControl.DistanceLevels[displayDetailLevel].ViewSphereRadius))
+                var radius = lodControl.DistanceLevels[displayDetailLevel].ViewSphereRadius;
+                if (!Viewer.Camera.InFov(mstsLocation, radius) && !frame.CanCastShadow(mstsLocation, radius, flags))
                     continue;
 
                 if (Viewer.Settings.LODBias == 100)
@@ -2980,9 +3004,12 @@ namespace Orts.Viewer3D
                     {
                         var xnaMatrix = Matrix.Identity;
                         var hi = shapePrimitive.HierarchyIndex;
+                        var primitiveFlags = flags;
                         if (matrixVisible != null && !matrixVisible[hi]) continue;
                         while (hi >= 0 && hi < shapePrimitive.Hierarchy.Length)
                         {
+                            if (equipmentNodes != null && equipmentNodes[hi])
+                                primitiveFlags |= ShapeFlags.RoofEquipment;
                             Matrix.Multiply(ref xnaMatrix, ref animatedXNAMatrices[hi], out xnaMatrix);
                             hi = shapePrimitive.Hierarchy[hi];
                         }
@@ -2991,8 +3018,7 @@ namespace Orts.Viewer3D
                         if (StoredResultMatrixes.ContainsKey(shapePrimitive.HierarchyIndex))
                             StoredResultMatrixes[shapePrimitive.HierarchyIndex] = xnaMatrix;
 
-                        var interior = (flags & ShapeFlags.Interior) != 0;
-                        frame.AddAutoPrimitive(mstsLocation, distanceDetail.ViewSphereRadius, distanceDetail.ViewingDistance * lodBias, shapePrimitive.Material, shapePrimitive, interior ? RenderPrimitiveGroup.Interior : RenderPrimitiveGroup.World, ref xnaMatrix, flags, lamps, rain);
+                        frame.AddAutoPrimitive(mstsLocation, distanceDetail.ViewSphereRadius, distanceDetail.ViewingDistance * lodBias, shapePrimitive.Material, shapePrimitive, interior ? RenderPrimitiveGroup.Interior : RenderPrimitiveGroup.World, ref xnaMatrix, primitiveFlags, lamps, rain, shadowOwner);
                     }
                 }
             }

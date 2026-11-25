@@ -167,7 +167,19 @@ namespace Orts.Viewer3D
             }
         }
 
-        public void SetShadowMap(Matrix[] shadowProjections, Texture2D[] textures, float[] limits)
+        readonly EffectParameter nearShadowMap;
+        readonly EffectParameter shadowTexelWorldSize;
+        readonly EffectParameter shadowDepthRanges;
+        readonly EffectParameter shadowReceiver;
+        readonly EffectParameter shadowTrainReceiver;
+
+        internal void SetShadowReceiver(int owner, bool train = false)
+        {
+            shadowReceiver?.SetValue((float)owner);
+            shadowTrainReceiver?.SetValue(train ? 1f : 0f);
+        }
+
+        public void SetShadowMap(Matrix[] shadowProjections, Texture2D[] textures, float[] limits, bool useShadowOwners)
         {
             for (var i = 0; i < RenderProcess.ShadowMapCount; i++)
             {
@@ -175,6 +187,28 @@ namespace Orts.Viewer3D
                 shadowMapTextures[i].SetValue(textures[i]);
             }
             shadowMapLimit.SetValue(new Vector4(limits[0], limits.Length > 1 ? limits[1] : 0, limits.Length > 2 ? limits[2] : 0, limits.Length > 3 ? limits[3] : 0));
+            if (useShadowOwners && nearShadowMap != null)
+            {
+                var size = textures[0].Width;
+                var secondSize = limits.Length > 1 ? textures[1].Width : size;
+                Span<float> ranges = stackalloc float[RenderProcess.ShadowMapCountMaximum];
+                Span<float> texels = stackalloc float[RenderProcess.ShadowMapCountMaximum];
+                ranges.Clear();
+                texels.Clear();
+                for (var i = 0; i < limits.Length; i++)
+                {
+                    var projection = shadowProjections[i];
+                    ranges[i] = 1f / new Vector3(projection.M13, projection.M23, projection.M33).Length();
+                    var scaleX = new Vector3(projection.M11, projection.M21, projection.M31).Length();
+                    var scaleY = new Vector3(projection.M12, projection.M22, projection.M32).Length();
+                    texels[i] = 1f / (Math.Min(scaleX, scaleY) * textures[i].Width);
+                }
+                nearShadowMap.SetValue(new Vector4(size, 1f / size, secondSize, 1f / secondSize));
+                shadowTexelWorldSize.SetValue(new Vector4(texels[0], texels[1], texels[2], texels[3]));
+                shadowDepthRanges.SetValue(new Vector4(ranges[0], ranges[1], ranges[2], ranges[3]));
+            }
+            else
+                nearShadowMap?.SetValue(Vector4.Zero);
         }
 
         public void ClearShadowMap()
@@ -261,6 +295,11 @@ namespace Orts.Viewer3D
                 shadowMapTextures[i] = Parameters["ShadowMapTexture" + i];
             }
             shadowMapLimit = Parameters["ShadowMapLimit"];
+            nearShadowMap = Parameters["NearShadowMap"];
+            shadowTexelWorldSize = Parameters["ShadowTexelWorldSize"];
+            shadowDepthRanges = Parameters["ShadowDepthRanges"];
+            shadowReceiver = Parameters["ShadowReceiver"];
+            shadowTrainReceiver = Parameters["ShadowTrainReceiver"];
             zBias_Lighting = Parameters["ZBias_Lighting"];
             fog = Parameters["Fog"];
             lightVector_ZFar = Parameters["LightVector_ZFar"];
@@ -309,6 +348,10 @@ namespace Orts.Viewer3D
         readonly EffectParameter sideVector;
         readonly EffectParameter imageBlurStep;
         readonly EffectParameter imageTexture;
+        readonly EffectParameter caster;
+
+        internal void SetCaster(int owner, float wireExpansion, bool useOwners, float alphaCutoff) =>
+            caster.SetValue(new Vector4(owner, wireExpansion, useOwners ? 1f : 0f, alphaCutoff));
 
         public void SetData(ref Matrix v)
         {
@@ -340,6 +383,7 @@ namespace Orts.Viewer3D
             sideVector = Parameters["SideVector"];
             imageBlurStep = Parameters["ImageBlurStep"];
             imageTexture = Parameters["ImageTexture"];
+            caster = Parameters["Caster"];
         }
     }
 

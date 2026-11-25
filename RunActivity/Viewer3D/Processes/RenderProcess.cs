@@ -66,6 +66,9 @@ namespace Orts.Viewer3D.Processes
         public static int[] ShadowMapDistance; // distance of shadow map center from camera
         public static int[] ShadowMapDiameter; // diameter of shadow map
         public static float[] ShadowMapLimit; // diameter of shadow map far edge from camera
+        internal bool UseShadowOwners => GraphicsDevice.GraphicsProfile == GraphicsProfile.HiDef &&
+            Game.Settings.IsDirectXFeatureLevelIncluded(DirectXFeature.Level9_3);
+        internal bool UseDetailedNearShadows => ShadowMapCount > 1 && UseShadowOwners;
         public bool isFullScreen { get; set; }
 
         internal RenderProcess(Game game)
@@ -217,6 +220,8 @@ namespace Orts.Viewer3D.Processes
 
             var m = (float)ShadowMapCount;
             var LastC = n;
+            // Give nearby rolling stock more shadow texels without increasing the map size.
+            var logarithmicWeight = UseDetailedNearShadows ? 0.90f : 0.75f;
             for (var shadowMapIndex = 0; shadowMapIndex < ShadowMapCount; shadowMapIndex++)
             {
                 //     Clog  = split distance i using logarithmic splitting
@@ -237,7 +242,7 @@ namespace Orts.Viewer3D.Processes
                 var i = (float)(shadowMapIndex + 1);
                 var Clog = n * (float)Math.Pow(f / n, i / m);
                 var Cuniform = n + (f - n) * i / m;
-                var C = (3 * Clog + Cuniform) / 4;
+                var C = MathHelper.Lerp(Cuniform, Clog, logarithmicWeight);
 
                 // This shadow map goes from LastC to C; calculate the correct center and diameter for the sphere from the view frustum.
                 var height1 = (float)Math.Tan(fov / 2) * LastC;
@@ -253,7 +258,7 @@ namespace Orts.Viewer3D.Processes
                 var diameter = 2 * (float)Math.Sqrt(height2 * height2 + width2 * width2 + (C - center) * (C - center));
 
                 ShadowMapDistance[shadowMapIndex] = (int)center;
-                ShadowMapDiameter[shadowMapIndex] = (int)diameter;
+                ShadowMapDiameter[shadowMapIndex] = UseDetailedNearShadows ? (int)Math.Ceiling(diameter) + 2 : (int)diameter;
                 ShadowMapLimit[shadowMapIndex] = C;
                 LastC = C;
             }

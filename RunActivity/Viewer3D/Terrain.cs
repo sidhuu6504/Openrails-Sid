@@ -539,6 +539,7 @@ namespace Orts.Viewer3D
         {
             var shader = Viewer.MaterialManager.SceneryShader;
 
+            shader.SetShadowReceiver(0);
             ShaderPasses.Reset();
             while (ShaderPasses.MoveNext())
             {

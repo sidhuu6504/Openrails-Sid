@@ -58,7 +58,8 @@ namespace Orts.Viewer3D
                 var dTileZ = Position.TileZ - Viewer.Camera.TileZ;
                 var mstsLocation = Position.Location + new Vector3(dTileX * 2048, 0, dTileZ * 2048);
                 var xnaMatrix = Matrix.CreateTranslation(mstsLocation.X, mstsLocation.Y, -mstsLocation.Z);
-                frame.AddAutoPrimitive(mstsLocation, Primitive.ObjectRadius, float.MaxValue, Material, Primitive, RenderPrimitiveGroup.World, ref xnaMatrix, Viewer.Settings.ShadowAllShapes ? ShapeFlags.ShadowCaster : ShapeFlags.None);
+                frame.AddAutoPrimitive(mstsLocation, Primitive.ObjectRadius, float.MaxValue, Material, Primitive, RenderPrimitiveGroup.World, ref xnaMatrix, ShapeFlags.None,
+                    shadowOwner: RenderFrame.ShadowOwnerFor(Position));
             }
         }
 
@@ -439,6 +440,7 @@ namespace Orts.Viewer3D
                 foreach (var item in renderItems)
                 {
                     shader.SetMatrix(item.XNAMatrix, ref XNAViewMatrix, ref XNAProjectionMatrix);
+                    shader.SetShadowReceiver(item.ShadowOwner);
                     shader.ZBias = item.RenderPrimitive.ZBias;
                     ShaderPasses.Current.Apply();
 
@@ -453,6 +455,7 @@ namespace Orts.Viewer3D
         public override void ResetState(GraphicsDevice graphicsDevice)
         {
             Viewer.MaterialManager.SceneryShader.ReferenceAlpha = 0;
+            Viewer.MaterialManager.SceneryShader.SetShadowReceiver(0);
             graphicsDevice.BlendState = BlendState.Opaque;
         }
 
@@ -460,6 +463,8 @@ namespace Orts.Viewer3D
         {
             return TreeTexture;
         }
+
+        public override SamplerState GetShadowTextureAddressMode() => SamplerState.LinearClamp;
 
         public override void Mark()
         {

@@ -85,8 +85,8 @@ namespace Orts.Viewer3D
                                             2 * tileOffsetWrtCamera);
             Primitive.MSTSLODCenter = new Vector3(xnaLODCenter.X, xnaLODCenter.Y, -xnaLODCenter.Z);
 
-            // Ignore any mesh not in field-of-view
-            if (!Viewer.Camera.InFov(Primitive.MSTSLODCenter, Primitive.ObjectRadius)) return;
+            if (!Viewer.Camera.InFov(Primitive.MSTSLODCenter, Primitive.ObjectRadius) &&
+                !frame.CanCastShadow(Primitive.MSTSLODCenter, Primitive.ObjectRadius)) return;
 
             // Scan LODs in forward order, and find first LOD in-range
             // lodIndex marks first in-range LOD
@@ -118,12 +118,16 @@ namespace Orts.Viewer3D
                 // Add all LODs from the smallest in-view CutOffRadius to the last
                 lastIndex = Primitive.TrProfile.LODs.Count - 1;
             }
+            var shadowOwner = RenderFrame.ShadowOwnerFor(WorldPosition);
+            var flags = Primitive is WirePrimitive ? ShapeFlags.Wire : ShapeFlags.None;
             while (lodIndex <= lastIndex)
             {
                 lod = (LOD)Primitive.TrProfile.LODs[lodIndex];
                 for (int j = lod.PrimIndexStart; j < lod.PrimIndexStop; j++)
                 {
-                    frame.AddPrimitive(Primitive.ShapePrimitives[j].Material, Primitive.ShapePrimitives[j], RenderPrimitiveGroup.World, ref xnaXfmWrtCamTile, ShapeFlags.None);
+                    var primitive = Primitive.ShapePrimitives[j];
+                    frame.AddAutoPrimitive(Primitive.MSTSLODCenter, Primitive.ObjectRadius, float.MaxValue,
+                        primitive.Material, primitive, RenderPrimitiveGroup.World, ref xnaXfmWrtCamTile, flags, shadowOwner: shadowOwner);
                 }
                 lodIndex++;
             }

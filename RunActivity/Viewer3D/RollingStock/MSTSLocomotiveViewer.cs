@@ -3432,7 +3432,7 @@ namespace Orts.Viewer3D.RollingStock
             if (car.CabView3D != null)
             {
                 var shapePath = car.CabView3D.ShapeFilePath;
-                TrainCarShape = new PoseableShape(viewer, shapePath + '\0' + Path.GetDirectoryName(shapePath), car.WorldPosition, ShapeFlags.ShadowCaster | ShapeFlags.Interior);
+                TrainCarShape = new PoseableShape(viewer, shapePath + '\0' + Path.GetDirectoryName(shapePath), car.WorldPosition, ShapeFlags.ShadowCaster | ShapeFlags.Train | ShapeFlags.Interior);
                 var folder = Path.GetDirectoryName(car.WagFilePath);
                 if (string.Equals(Path.GetFileName(folder), "OpenRails", StringComparison.OrdinalIgnoreCase))
                     folder = Path.GetDirectoryName(folder);

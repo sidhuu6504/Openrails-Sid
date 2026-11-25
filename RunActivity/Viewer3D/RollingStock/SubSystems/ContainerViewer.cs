@@ -167,7 +167,22 @@ namespace Orts.Viewer3D.RollingStock.SubSystems
             ContainerShape.Location.TileX = Container.WorldPosition.TileX;
             ContainerShape.Location.TileZ = Container.WorldPosition.TileZ;
             ContainerShape.Location.XNAMatrix = Container.WorldPosition.XNAMatrix;
-            ContainerShape.PrepareFrame(frame, elapsedTime);
+            if (Container.Wagon == null || Container.ContainerStation?.Containers.Contains(Container) == true)
+            {
+                ContainerShape.PrepareFrame(frame, elapsedTime);
+                return;
+            }
+
+            var previousOwner = frame.TrainShadowOwner;
+            try
+            {
+                frame.TrainShadowOwner = RenderFrame.ShadowOwnerFor(Container.Wagon.Train ?? (object)Container.Wagon);
+                ContainerShape.SharedShape.PrepareFrame(frame, ContainerShape.Location, ContainerShape.XNAMatrices, ContainerShape.Flags | ShapeFlags.Train);
+            }
+            finally
+            {
+                frame.TrainShadowOwner = previousOwner;
+            }
         }
     }
 }

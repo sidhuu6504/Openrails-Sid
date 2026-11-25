@@ -35,6 +35,11 @@ texture  ShadowMapTexture1;
 texture  ShadowMapTexture2;
 texture  ShadowMapTexture3;
 float4   ShadowMapLimit;
+float4   NearShadowMap; // first two map sizes and their reciprocals, in pairs
+float4   ShadowDepthRanges;
+float4   ShadowTexelWorldSize;
+float    ShadowReceiver;
+float    ShadowTrainReceiver;
 float4   ZBias_Lighting;  // x = z-bias, y = diffuse, z = specular, w = step(1, z)
 float4   Fog;  // rgb = color of fog; a = reciprocal of distance from camera, everything is
 			   // normal color; FogDepth = FogStart, i.e. FogEnd = 2 * FogStart.
@@ -102,28 +107,44 @@ sampler ShadowMap0 = sampler_state
 	MipFilter = Linear;
 };
 
+sampler NearShadowDepth = sampler_state
+{
+	Texture = (ShadowMapTexture0);
+	MagFilter = Point;
+	MinFilter = Point;
+	MipFilter = Point;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
 sampler ShadowMap1 = sampler_state
 {
 	Texture = (ShadowMapTexture1);
-	MagFilter = Linear;
-	MinFilter = Linear;
-	MipFilter = Linear;
+	MagFilter = Point;
+	MinFilter = Point;
+	MipFilter = Point;
+	AddressU = Clamp;
+	AddressV = Clamp;
 };
 
 sampler ShadowMap2 = sampler_state
 {
 	Texture = (ShadowMapTexture2);
-	MagFilter = Linear;
-	MinFilter = Linear;
-	MipFilter = Linear;
+	MagFilter = Point;
+	MinFilter = Point;
+	MipFilter = Point;
+	AddressU = Clamp;
+	AddressV = Clamp;
 };
 
 sampler ShadowMap3 = sampler_state
 {
 	Texture = (ShadowMapTexture3);
-	MagFilter = Linear;
-	MinFilter = Linear;
-	MipFilter = Linear;
+	MagFilter = Point;
+	MinFilter = Point;
+	MipFilter = Point;
+	AddressU = Clamp;
+	AddressV = Clamp;
 };
 
 ////////////////////    V E R T E X   I N P U T S    ///////////////////////////
@@ -167,6 +188,7 @@ struct VERTEX_OUTPUT
 	float4 Normal_Light : TEXCOORD2; // normal x, y, z; light dot
 	float4 LightDir_Fog : TEXCOORD3; // light dir x, y, z; fog fade
 	float4 Shadow       : TEXCOORD4; // Level9_1<shadow map texture and depth x, y, z> Level9_3<abs position x, y, z, w>
+	float ShadowOwner   : TEXCOORD5;
 };
 
 ////////////////////    V E R T E X   S H A D E R S    /////////////////////////
@@ -238,11 +260,16 @@ void _VSLightsAndShadows(uniform bool ShaderModel3, in float4 InPosition, inout 
 VERTEX_OUTPUT VSGeneral(uniform bool ShaderModel3, in VERTEX_INPUT In)
 {
 	VERTEX_OUTPUT Out = (VERTEX_OUTPUT)0;
+	Out.ShadowOwner = ShadowReceiver;
 	
 	if (ShaderModel3) {
 		if (determinant(In.Instance) != 0) {
+			float instanceIndex = In.Instance[3][3];
+			In.Instance[3][3] = 1;
 			In.Position = mul(In.Position, transpose(In.Instance));
 			In.Normal = mul(In.Normal, (float3x3)transpose(In.Instance));
+			if (instanceIndex > 1)
+				Out.ShadowOwner = instanceIndex - 1;
 		}
 	}
 
@@ -324,8 +351,9 @@ VERTEX_OUTPUT VSForest(in VERTEX_INPUT_FOREST In)
 	Out.RelPosition.w = Out.Position.z;
 	Out.TexCoords.xy = In.TexCoords;
 	Out.Normal_Light = EyeVector;
+	Out.ShadowOwner = ShadowReceiver;
 
-	_VSLightsAndShadows(false, In.Position, Out);
+	_VSLightsAndShadows(true, In.Position, Out);
 
 	return Out;
 }
@@ -362,7 +390,7 @@ float _PSGetSpecularEffect(in VERTEX_OUTPUT In)
 // Gets the shadow effect.
 float3 _Level9_1GetShadowEffect(in VERTEX_OUTPUT In)
 {
-	return float3(tex2D(ShadowMap0, In.Shadow.xy).xy, In.Shadow.z);
+	return float3(tex2Dlod(ShadowMap0, float4(In.Shadow.xy, 0, 0)).xy, In.Shadow.z);
 }
 
 float3 _Level9_3GetShadowEffect(in VERTEX_OUTPUT In)
@@ -371,19 +399,19 @@ float3 _Level9_3GetShadowEffect(in VERTEX_OUTPUT In)
 	float3 rv = 0;
 	if (depth < ShadowMapLimit.x) {
 		float3 pos0 = mul(In.Shadow, LightViewProjectionShadowProjection0).xyz;
-		rv = float3(tex2D(ShadowMap0, pos0.xy).xy, pos0.z);
+		rv = float3(tex2Dlod(ShadowMap0, float4(pos0.xy, 0, 0)).xy, pos0.z);
 	} else {
 		if (depth < ShadowMapLimit.y) {
 			float3 pos1 = mul(In.Shadow, LightViewProjectionShadowProjection1).xyz;
-			rv = float3(tex2D(ShadowMap1, pos1.xy).xy, pos1.z);
+			rv = float3(tex2Dlod(ShadowMap1, float4(pos1.xy, 0, 0)).xy, pos1.z);
 		} else {
 			if (depth < ShadowMapLimit.z) {
 				float3 pos2 = mul(In.Shadow, LightViewProjectionShadowProjection2).xyz;
-				rv = float3(tex2D(ShadowMap2, pos2.xy).xy, pos2.z);
+				rv = float3(tex2Dlod(ShadowMap2, float4(pos2.xy, 0, 0)).xy, pos2.z);
 			} else {
 				if (depth < ShadowMapLimit.w) {
 					float3 pos3 = mul(In.Shadow, LightViewProjectionShadowProjection3).xyz;
-					rv = float3(tex2D(ShadowMap3, pos3.xy).xy, pos3.z);
+					rv = float3(tex2Dlod(ShadowMap3, float4(pos3.xy, 0, 0)).xy, pos3.z);
 				}
 			}
 		}
@@ -415,23 +443,160 @@ void _PSApplyShadowColor(inout float3 Color, in VERTEX_OUTPUT In)
 	}
 }
 
-float _PSGetShadowEffect(uniform bool ShaderModel3, uniform bool NormalLighting, in VERTEX_OUTPUT In)
+float VarianceShadow(float3 moments)
 {
-	float3 moments;
-	if (ShaderModel3)
-		moments = _Level9_3GetShadowEffect(In);
-	else
-		moments = _Level9_1GetShadowEffect(In);
+	float depthDifference = moments.z - moments.x;
+	float variance = clamp(moments.y - moments.x * moments.x, 0.00005, 1.0);
+	return saturate((depthDifference < 0.00005) + pow(variance / (variance + depthDifference * depthDifference), 50));
+}
 
-	bool not_shadowed = moments.z - moments.x < 0.00005;
-	float E_x2 = moments.y;
-	float Ex_2 = moments.x * moments.x;
-	float variance = clamp(E_x2 - Ex_2, 0.00005, 1.0);
-	float m_d = moments.z - moments.x;
-	float p = pow(variance / (variance + m_d * m_d), 50);
-	if (NormalLighting)
-		return saturate(not_shadowed + p) * saturate(In.Normal_Light.w * 5 - 2);
-	return saturate(not_shadowed + p);
+// Filter comparison results, since interpolating depths or IDs would blend unrelated casters.
+float SmoothOwnedShadowEdge(sampler map, float2 texel, float2 mapSize, float receiverDepth, float owner, float bias)
+{
+	float2 center = floor(texel + 0.5);
+	float2 fraction = texel - center;
+	float3 offsets = float3(-1, 0, 1);
+	float3 weightX = max(0, 1.5 - abs(offsets - fraction.x));
+	float3 weightY = max(0, 1.5 - abs(offsets - fraction.y));
+	float blocked = 0;
+	[unroll]
+	for (int y = 0; y < 3; y++)
+	{
+		[unroll]
+		for (int x = 0; x < 3; x++)
+		{
+			float2 uv = (center + float2(offsets[x], offsets[y]) + 0.5) * mapSize.y;
+			float2 caster = tex2Dlod(map, float4(uv, 0, 0)).rg;
+			float tap = step(bias, receiverDepth - caster.x);
+			if (owner > 0.5)
+				tap *= step(0.5, abs(caster.y * 65535 - owner));
+			blocked += tap * weightX[x] * weightY[y];
+		}
+	}
+	return blocked / (dot(weightX, 1) * dot(weightY, 1));
+}
+
+float SampleOwnedShadow(sampler map, float3 position, float owner, float normalToLight,
+	float2 mapSize, float depthRange, float worldTexel, uniform bool close)
+{
+	float2 texel = position.xy * mapSize.x - 0.5;
+	float2 fraction = frac(texel);
+	float2 origin = (floor(texel) + 0.5) * mapSize.y;
+	float stepUV = mapSize.y;
+	float2 sample00 = tex2Dlod(map, float4(origin, 0, 0)).rg;
+	float2 sample10 = tex2Dlod(map, float4(origin + float2(stepUV, 0), 0, 0)).rg;
+	float2 sample01 = tex2Dlod(map, float4(origin + float2(0, stepUV), 0, 0)).rg;
+	float2 sample11 = tex2Dlod(map, float4(origin + stepUV, 0, 0)).rg;
+	float4 casterDepth = float4(sample00.r, sample10.r, sample01.r, sample11.r);
+	float4 casterOwner = float4(sample00.g, sample10.g, sample01.g, sample11.g) * 65535;
+	float4 weight = float4((1 - fraction.y) * float2(1 - fraction.x, fraction.x),
+		fraction.y * float2(1 - fraction.x, fraction.x));
+	float4 separation = (position.z - casterDepth) * depthRange;
+	// At grazing angles, neighbouring texels can be much closer to the light
+	// even on the same surface. Account for that slope before comparing depths.
+	float incidence = abs(2 * normalToLight - 1);
+	float slope = sqrt(saturate(1 - incidence * incidence)) / max(0.26, incidence);
+	float bias = 0.025 + depthRange * (2.0 / 65535) + 0.75 * worldTexel * slope;
+	float4 blocked = step(bias, separation);
+	// The consist is one shadow owner. Tagged roof equipment casts with owner zero.
+	if (owner > 0.5)
+		blocked *= step(0.5, abs(casterOwner - owner));
+	float amount = dot(weight, blocked);
+	if (close)
+	{
+		// Spend the wider filter on edges only. Fully lit and fully shaded texels use four taps.
+		[branch]
+		if (amount > 0.003 && amount < 0.997)
+		{
+			float tentBias = (bias + 0.55 * worldTexel * slope) / depthRange;
+			float smoothed = SmoothOwnedShadowEdge(map, texel, mapSize, position.z, owner, tentBias);
+			float edgeWeight = saturate(4 * min(amount, 1 - amount));
+			amount = lerp(amount, smoothed, edgeWeight);
+		}
+	}
+	return 1 - amount;
+}
+
+float FirstCascade(in VERTEX_OUTPUT In, float3 position)
+{
+	return SampleOwnedShadow(NearShadowDepth, position, In.ShadowOwner,
+		In.Normal_Light.w, NearShadowMap.xy, ShadowDepthRanges.x, ShadowTexelWorldSize.x, true);
+}
+
+float DistantOwnedShadow(sampler map, float3 position, float owner, float depthRange, float worldTexel)
+{
+	float2 caster = tex2Dlod(map, float4(position.xy, 0, 0)).rg;
+	float bias = (0.035 + 0.9 * worldTexel) / depthRange + 2.0 / 65535;
+	float blocked = step(bias, position.z - caster.r);
+	if (owner > 0.5)
+		blocked *= step(0.5, abs(caster.g * 65535 - owner));
+	return 1 - blocked;
+}
+
+float SecondCascade(in VERTEX_OUTPUT In)
+{
+	return SampleOwnedShadow(ShadowMap1, mul(In.Shadow, LightViewProjectionShadowProjection1).xyz, In.ShadowOwner,
+		In.Normal_Light.w, NearShadowMap.zw, ShadowDepthRanges.y, ShadowTexelWorldSize.y, false);
+}
+
+float ThirdCascade(in VERTEX_OUTPUT In)
+{
+	return DistantOwnedShadow(ShadowMap2, mul(In.Shadow, LightViewProjectionShadowProjection2).xyz, In.ShadowOwner,
+		ShadowDepthRanges.z, ShadowTexelWorldSize.z);
+}
+
+float SunShadow(uniform bool ShaderModel3, in VERTEX_OUTPUT In)
+{
+	float depth = In.RelPosition.w;
+	float result = 1;
+	[branch]
+	if (ShadowMapLimit.x > 0 && depth < max(max(ShadowMapLimit.x, ShadowMapLimit.y), max(ShadowMapLimit.z, ShadowMapLimit.w)))
+	{
+		[branch]
+		if (NearShadowMap.x > 0)
+		{
+			if (!ShaderModel3)
+				result = FirstCascade(In, In.Shadow.xyz);
+			else if (depth < ShadowMapLimit.x)
+			{
+				float3 position = mul(In.Shadow, LightViewProjectionShadowProjection0).xyz;
+				result = FirstCascade(In, position);
+				float blend = smoothstep(ShadowMapLimit.x * 0.86, ShadowMapLimit.x, depth);
+				[branch]
+				if (ShadowMapLimit.y > 0 && blend > 0)
+					result = lerp(result, SecondCascade(In), blend);
+			}
+			else if (depth < ShadowMapLimit.y)
+			{
+				result = SecondCascade(In);
+				float blend = smoothstep(ShadowMapLimit.y * 0.88, ShadowMapLimit.y, depth);
+				[branch]
+				if (ShadowMapLimit.z > 0 && blend > 0)
+					result = lerp(result, ThirdCascade(In), blend);
+			}
+			else if (depth < ShadowMapLimit.z)
+				result = ThirdCascade(In);
+			else
+				result = DistantOwnedShadow(ShadowMap3, mul(In.Shadow, LightViewProjectionShadowProjection3).xyz,
+					In.ShadowOwner, ShadowDepthRanges.w, ShadowTexelWorldSize.w);
+		}
+		else if (ShaderModel3)
+			result = VarianceShadow(_Level9_3GetShadowEffect(In));
+		else
+			result = VarianceShadow(_Level9_1GetShadowEffect(In));
+	}
+	return result;
+}
+
+float FixedShadeShadowing(in VERTEX_OUTPUT In)
+{
+	float shadow = 1;
+	// Keep translucent overlays and emissive night textures at authored brightness.
+	[branch]
+	if (NearShadowMap.x > 0 && ImageTextureIsNight < 0.5 &&
+		(ReferenceAlpha < 0 || ReferenceAlpha >= 0.78 || ShadowTrainReceiver > 0.5))
+		shadow = SunShadow(true, In);
+	return lerp(0.65, 1, shadow);
 }
 
 // Gets the overcast color.
@@ -1005,9 +1170,10 @@ float4 PSImage(uniform bool ShaderModel3, uniform bool ClampTexCoords, in VERTEX
 	CabRainOptics rain = EvaluateCabRain(Color, In);
     clip(Color.a - ReferenceAlpha);
 	// Ambient and shadow effects apply first; night-time textures cancel out all normal lighting.
-	float3 litColor = Color.rgb * lerp(ShadowBrightness, FullBrightness, saturate(_PSGetAmbientEffect(In) * _PSGetShadowEffect(ShaderModel3, true, In) + ImageTextureIsNight));
+	float directLight = SunShadow(ShaderModel3, In) * saturate(In.Normal_Light.w * 5 - 2);
+	float3 litColor = Color.rgb * lerp(ShadowBrightness, FullBrightness, saturate(_PSGetAmbientEffect(In) * directLight + ImageTextureIsNight));
 	// Specular effect next.
-	litColor += _PSGetSpecularEffect(In) * _PSGetShadowEffect(ShaderModel3, true, In);
+	litColor += _PSGetSpecularEffect(In) * directLight;
 	// Overcast blanks out ambient, shadow and specular effects (so use original Color).
 	litColor = lerp(litColor, _PSGetOvercastColor(Color, In), Overcast.x);
 	// Night-time darkens everything, except night-time textures.
@@ -1037,15 +1203,15 @@ float4 PSImage9_1(in VERTEX_OUTPUT In) : COLOR0
     return PSImage(false, false, In);
 }
 
-float4 PSVegetation(in VERTEX_OUTPUT In) : COLOR0
+float4 PSVegetation(uniform bool ShaderModel3, in VERTEX_OUTPUT In) : COLOR0
 {
 	float4 Color = tex2D(Image, In.TexCoords.xy);
     // Alpha testing:
     clip(Color.a - ReferenceAlpha);
-	// Ambient effect applies first; no shadow effect for vegetation; night-time textures cancel out all normal lighting.
+	// Vegetation uses a softer sunlight response to keep crossed planes from looking flat.
 	float3 litColor = Color.rgb * VegetationAmbientModifier;
 	// No specular effect for vegetation.
-	// Overcast blanks out ambient, shadow and specular effects (so use original Color).
+	litColor *= lerp(0.82, 1, SunShadow(ShaderModel3, In));
 	litColor = lerp(litColor, _PSGetOvercastColor(Color, In), Overcast.x);
 	// Night-time darkens everything, except night-time textures.
 	litColor *= NightColorModifier;
@@ -1058,6 +1224,16 @@ float4 PSVegetation(in VERTEX_OUTPUT In) : COLOR0
 	return float4(litColor, Color.a);
 }
 
+float4 PSVegetation9_1(in VERTEX_OUTPUT In) : COLOR0
+{
+	return PSVegetation(false, In);
+}
+
+float4 PSVegetation9_3(in VERTEX_OUTPUT In) : COLOR0
+{
+	return PSVegetation(true, In);
+}
+
 float4 PSTerrain(uniform bool ShaderModel3, in VERTEX_OUTPUT In) : COLOR0
 {
 	const float FullBrightness = 1.0;
@@ -1065,7 +1241,8 @@ float4 PSTerrain(uniform bool ShaderModel3, in VERTEX_OUTPUT In) : COLOR0
 
 	float4 Color = tex2D(Image, In.TexCoords.xy);
 	// Ambient and shadow effects apply first; night-time textures cancel out all normal lighting.
-	float3 litColor = Color.rgb * lerp(ShadowBrightness, FullBrightness, saturate(_PSGetAmbientEffect(In) * _PSGetShadowEffect(ShaderModel3, true, In) + ImageTextureIsNight));
+	float directLight = SunShadow(ShaderModel3, In) * saturate(In.Normal_Light.w * 5 - 2);
+	float3 litColor = Color.rgb * lerp(ShadowBrightness, FullBrightness, saturate(_PSGetAmbientEffect(In) * directLight + ImageTextureIsNight));
 	// No specular effect for terrain.
 	// Overcast blanks out ambient, shadow and specular effects (so use original Color).
 	litColor = lerp(litColor, _PSGetOvercastColor(Color, In), Overcast.x);
@@ -1106,6 +1283,7 @@ float4 PSDarkShade(in VERTEX_OUTPUT In) : COLOR0
 	// No specular effect for dark shade.
 	// Overcast blanks out ambient, shadow and specular effects (so use original Color).
 	litColor = lerp(litColor, _PSGetOvercastColor(Color, In), Overcast.x);
+	litColor *= FixedShadeShadowing(In);
 	// Night-time darkens everything, except night-time textures.
 	litColor *= NightColorModifier;
 	// Headlights effect use original Color.
@@ -1130,6 +1308,7 @@ float4 PSHalfBright(in VERTEX_OUTPUT In) : COLOR0
 	// No specular effect for half-bright.
 	// Overcast blanks out ambient, shadow and specular effects (so use original Color).
 	litColor = lerp(litColor, _PSGetOvercastColor(Color, In), Overcast.y);
+	litColor *= FixedShadeShadowing(In);
 	// Night-time darkens everything, except night-time textures.
 	litColor *= HalfNightColorModifier;
 	// Headlights effect use original Color.
@@ -1148,7 +1327,7 @@ float4 PSFullBright(in VERTEX_OUTPUT In) : COLOR0
     CabRainOptics rain = EvaluateCabRain(Color, In);
     clip(Color.a - ReferenceAlpha);
 	// Fixed ambient and shadow effects at brightest level.
-	float3 litColor = Color.rgb;
+	float3 litColor = Color.rgb * FixedShadeShadowing(In);
 	// No specular effect for full-bright.
 	// No overcast effect for full-bright.
 	// No night-time effect for full-bright.
@@ -1212,21 +1391,21 @@ technique TransferLevel9_3 {
 technique Forest {
 	pass Pass_0 {
 		VertexShader = compile vs_4_0 VSForest();
-		PixelShader = compile ps_4_0 PSVegetation();
+		PixelShader = compile ps_4_0 PSVegetation9_3();
 	}
 }
 
 technique VegetationLevel9_1 {
 	pass Pass_0 {
 		VertexShader = compile vs_4_0 VSGeneral9_1();
-		PixelShader = compile ps_4_0 PSVegetation();
+		PixelShader = compile ps_4_0 PSVegetation9_1();
 	}
 }
 
 technique VegetationLevel9_3 {
 	pass Pass_0 {
 		VertexShader = compile vs_4_0 VSGeneral9_3();
-		PixelShader = compile ps_4_0 PSVegetation();
+		PixelShader = compile ps_4_0 PSVegetation9_3();
 	}
 }
 
