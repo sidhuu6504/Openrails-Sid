@@ -29,6 +29,7 @@ float4x4 invView;              // inverse view
 float3 LightVector; // Direction vector to sun, used for day-night darkening
 
 float particleSize;
+float FineRain;
 
 float2 cameraTileXZ;
 float currentTime;
@@ -64,6 +65,7 @@ struct VERTEX_OUTPUT
 {
 	float4 Position	: POSITION;
 	float2 TexCoord : TEXCOORD0;
+	float Fade : TEXCOORD1;
 };
 
 ////////////////////    V E R T E X   S H A D E R S    /////////////////////////
@@ -85,6 +87,14 @@ VERTEX_OUTPUT VSPrecipitation(in VERTEX_INPUT In)
 	
 	Out.Position = mul(float4(In.StartPosition_StartTime.xyz, 1), worldViewProjection);
 	Out.TexCoord = texCoords[vertIdx];
+	Out.Fade = 1;
+	if (FineRain > 0)
+	{
+		float seed = In.StartPosition_StartTime.w * 0.17 + In.EndPosition_EndTime.x * 0.031 + In.EndPosition_EndTime.z * 0.027;
+		float2 cell = floor(frac(float2(seed * 1.73, seed * 4.13)) * 8);
+		Out.TexCoord = (cell + lerp(0.015, 0.985, Out.TexCoord)) / 8;
+		Out.Fade = smoothstep(0.9, 3.5, Out.Position.w) * (1 - smoothstep(45, 100, Out.Position.w));
+	}
 	
 	return Out;
 }
@@ -120,6 +130,8 @@ void _PSApplyDay2Night(inout float4 Color)
 float4 PSPrecipitation(in VERTEX_OUTPUT In) : COLOR0
 {
 	float4 color = tex2D(PrecipitationSamp, In.TexCoord);
+	if (FineRain > 0)
+		color = float4(0.87, 0.90, 0.94, saturate(color.a * In.Fade * 1.08));
 	_PSApplyDay2Night(color);
 	return color;
 }

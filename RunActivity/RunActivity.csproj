@@ -53,6 +53,9 @@
     <Content Include="Content\FogLightShader.mgfx">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="Content\CabReadingLights.json;Content\CabInteriorLight.mgfx;Content\KRG_WAP7Cab.s.rain.xml;Content\SceneryShader128.mgfx;Content\FineRain.png;Content\PrecipitationShader.mgfx;Content\CabGlassDrops.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="Content\Tracks\ITS-Track-BG.glb">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

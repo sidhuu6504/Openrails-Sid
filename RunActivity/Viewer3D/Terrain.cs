@@ -43,6 +43,8 @@ namespace Orts.Viewer3D
         List<TerrainTile> TerrainTiles = new List<TerrainTile>();
         int TileX;
         int TileZ;
+        int LoadedRadius = -1;
+        int LoadedDistantRadius = -1;
         int VisibleTileX;
         int VisibleTileZ;
 
@@ -56,29 +58,29 @@ namespace Orts.Viewer3D
         {
             var cancellation = Viewer.LoaderProcess.CancellationToken;
 
-            if (TileX != VisibleTileX || TileZ != VisibleTileZ)
+            int tileX = VisibleTileX, tileZ = VisibleTileZ;
+            int needed = (int)Math.Ceiling(Viewer.Settings.ViewingDistance / 2048f);
+            int distantNeeded = Viewer.Settings.DistantMountains
+                ? (int)Math.Ceiling(Viewer.Settings.DistantMountainsViewingDistance / 2048f) : -1;
+            if (TileX != tileX || TileZ != tileZ || LoadedRadius != needed || LoadedDistantRadius != distantNeeded)
             {
-                TileX = VisibleTileX;
-                TileZ = VisibleTileZ;
                 var terrainTiles = TerrainTiles;
                 var newTerrainTiles = new List<TerrainTile>();
 
                 var tiles = new List<Tile>();
                 var loTiles = new List<Tile>();
-                var needed = (int)Math.Ceiling((float)Viewer.Settings.ViewingDistance / 2048);
 
                 // First we establish the regular tiles we need to cover the current viewable area.
-                for (var x = TileX - needed; x <= TileX + needed; x++)
-                    for (var z = TileZ - needed; z <= TileZ + needed; z++)
+                for (var x = tileX - needed; x <= tileX + needed; x++)
+                    for (var z = tileZ - needed; z <= tileZ + needed; z++)
                         if (!cancellation.IsCancellationRequested)
-                            tiles.Add(Viewer.Tiles.LoadAndGetTile(x, z, x == TileX && z == TileZ));
+                            tiles.Add(Viewer.Tiles.LoadAndGetTile(x, z, x == tileX && z == tileZ));
 
-                if (Viewer.Settings.DistantMountains)
+                if (distantNeeded >= 0)
                 {
                     // Second we establish the distant mountain/lo-resolution tiles we need.
-                    needed = (int)Math.Ceiling((float)Viewer.Settings.DistantMountainsViewingDistance / 2048);
-                    for (var x = 8 * (int)((TileX - needed) / 8); x <= 8 * (int)((TileX + needed + 7) / 8); x += 8)
-                        for (var z = 8 * (int)((TileZ - needed) / 8); z <= 8 * (int)((TileZ + needed + 7) / 8); z += 8)
+                    for (var x = (tileX - distantNeeded) & ~7; x <= tileX + distantNeeded; x += 8)
+                        for (var z = (tileZ - distantNeeded) & ~7; z <= tileZ + distantNeeded; z += 8)
                             if (!cancellation.IsCancellationRequested)
                                 loTiles.Add(Viewer.LoTiles.LoadAndGetTile(x, z, false));
                 }
@@ -96,6 +98,10 @@ namespace Orts.Viewer3D
                     ).ToList();
 
                 TerrainTiles = newTerrainTiles;
+                TileX = tileX;
+                TileZ = tileZ;
+                LoadedRadius = needed;
+                LoadedDistantRadius = distantNeeded;
             }
         }
 

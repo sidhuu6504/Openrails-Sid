@@ -35,6 +35,10 @@ namespace Orts.Viewer3D
 
         public const float MaxIntensityPPSPM2 = 0.015f;
 
+        internal static float LiquidRainStrength(Weather weather) =>
+            MathHelper.Clamp(weather.PrecipitationIntensityPPSPM2 / MaxIntensityPPSPM2, 0f, 1f) *
+            MathHelper.SmoothStep(0f, 1f, (weather.PrecipitationLiquidity - 0.3f) / 0.7f);
+
         readonly Viewer Viewer;
         readonly Weather Weather;
 
@@ -101,6 +105,7 @@ namespace Orts.Viewer3D
         const float ParticleBoxLengthM = 500;
         const float ParticleBoxWidthM = 500;
         const float ParticleBoxHeightM = 43;
+        const float StormBoxSizeM = 100;
 
         const int IndicesPerParticle = 6;
         const int VerticiesPerParticle = 4;
@@ -263,18 +268,26 @@ namespace Orts.Viewer3D
             var worldLocation = viewer.Camera.CameraWorldLocation;
             var particleDirection2D = viewer.World.WeatherControl.PrecipitationSlewMpS;
             var particleDirection3D = new Vector3(particleDirection2D.X, 0, particleDirection2D.Y);
+            float rain = PrecipitationViewer.LiquidRainStrength(viewer.Simulator.Weather);
+            float width = MathHelper.Lerp(ParticleBoxWidthM, StormBoxSizeM, MathHelper.SmoothStep(0f, 1f, rain * 1.7f));
+            // Concentrate the visible rain around the camera while reserving time for the GPU ring buffer to retire particles.
+            float baseRate = particlesPerSecondPerM2 * ParticleBoxWidthM * ParticleBoxLengthM;
+            float stormRate = 0.70f * MaxParticles / Math.Max(0.35f, ParticleDuration);
+            float emissionPerSecond = MathHelper.Lerp(baseRate, stormRate, rain);
+            bool inside = viewer.Camera.Style == Camera.Styles.Cab || viewer.Camera.Style == Camera.Styles.ThreeDimCab ||
+                viewer.Camera.Style == Camera.Styles.Passenger;
 
             if (TimeParticlesLastEmitted == 0)
             {
                 TimeParticlesLastEmitted = currentTime - ParticleDuration;
-                ParticlesToEmit += ParticleDuration * particlesPerSecondPerM2 * ParticleBoxLengthM * ParticleBoxWidthM;
+                ParticlesToEmit += ParticleDuration * emissionPerSecond;
             }
             else
             {
                 RetireActiveParticles(currentTime);
                 FreeRetiredParticles();
 
-                ParticlesToEmit += elapsedTime.ClockSeconds * particlesPerSecondPerM2 * ParticleBoxLengthM * ParticleBoxWidthM;
+                ParticlesToEmit += elapsedTime.ClockSeconds * emissionPerSecond;
             }
 
             var numParticlesAdded = 0;
@@ -284,7 +297,10 @@ namespace Orts.Viewer3D
 
             for (var i = 0; i < numToEmit; i++)
             {
-                var temp = new WorldLocation(worldLocation.TileX, worldLocation.TileZ, worldLocation.Location.X + (float)((Viewer.Random.NextDouble() - 0.5) * ParticleBoxWidthM), 0, worldLocation.Location.Z + (float)((Viewer.Random.NextDouble() - 0.5) * ParticleBoxLengthM));
+                float dx = (float)((Viewer.Random.NextDouble() - 0.5) * width);
+                float dz = (float)((Viewer.Random.NextDouble() - 0.5) * width);
+                if (rain > 0 && inside && dx * dx + dz * dz < 2.6f * 2.6f) continue;
+                var temp = new WorldLocation(worldLocation.TileX, worldLocation.TileZ, worldLocation.Location.X + dx, 0, worldLocation.Location.Z + dz);
                 temp.Location.Y = Heights.GetHeight(temp, tiles, scenery);
                 var position = new WorldPosition(temp);
 
@@ -488,6 +504,7 @@ namespace Orts.Viewer3D
     public class PrecipitationMaterial : Material
     {
         Texture2D RainTexture;
+        Texture2D FineRainTexture;
         Texture2D SnowTexture;
         Texture2D[] DynamicPrecipitationTexture = new Texture2D[12];
         IEnumerator<EffectPass> ShaderPasses;
@@ -497,6 +514,7 @@ namespace Orts.Viewer3D
         {
             // TODO: This should happen on the loader thread.
             RainTexture = SharedTextureManager.LoadInternal(Viewer.RenderProcess.GraphicsDevice, System.IO.Path.Combine(Viewer.ContentPath, "Raindrop.png"));
+            FineRainTexture = SharedTextureManager.LoadInternal(Viewer.RenderProcess.GraphicsDevice, System.IO.Path.Combine(Viewer.ContentPath, "FineRain.png"));
             SnowTexture = SharedTextureManager.LoadInternal(Viewer.RenderProcess.GraphicsDevice, System.IO.Path.Combine(Viewer.ContentPath, "Snowflake.png"));
             DynamicPrecipitationTexture[0] = SnowTexture;
             DynamicPrecipitationTexture[11] = RainTexture;
@@ -517,8 +535,15 @@ namespace Orts.Viewer3D
             }
 
             shader.LightVector.SetValue(Viewer.Settings.UseMSTSEnv ? Viewer.World.MSTSSky.mstsskysolarDirection : Viewer.World.Sky.SolarDirection);
-            shader.ParticleSize.SetValue(1f);
-            if (Viewer.Simulator.Weather.PrecipitationLiquidity == 0 || Viewer.Simulator.Weather.PrecipitationLiquidity == 1)
+            var weather = Viewer.Simulator.Weather;
+            bool fineRain = weather.PrecipitationLiquidity >= 0.95f && Viewer.Simulator.WeatherType != Orts.Formats.Msts.WeatherType.Snow;
+            shader.FineRain.SetValue(fineRain ? 1f : 0f);
+            shader.ParticleSize.SetValue(fineRain ? 0.66f : 1f);
+            if (fineRain)
+            {
+                shader.PrecipitationTex.SetValue(FineRainTexture);
+            }
+            else if (weather.PrecipitationLiquidity == 0 || weather.PrecipitationLiquidity == 1)
             {
                 shader.PrecipitationTex.SetValue(Viewer.Simulator.WeatherType == Orts.Formats.Msts.WeatherType.Snow ? SnowTexture :
                     Viewer.Simulator.WeatherType == Orts.Formats.Msts.WeatherType.Rain ? RainTexture :
@@ -568,6 +593,7 @@ namespace Orts.Viewer3D
         public override void Mark()
         {
             Viewer.TextureManager.Mark(RainTexture);
+            Viewer.TextureManager.Mark(FineRainTexture);
             Viewer.TextureManager.Mark(SnowTexture);
             for (int i = 1; i <= 10; i++)
             {
@@ -585,6 +611,7 @@ namespace Orts.Viewer3D
         internal readonly EffectParameter InvView;
         internal readonly EffectParameter LightVector;
         internal readonly EffectParameter ParticleSize;
+        internal readonly EffectParameter FineRain;
         internal readonly EffectParameter CameraTileXZ;
         internal readonly EffectParameter CurrentTime;
         internal readonly EffectParameter PrecipitationTex;
@@ -596,6 +623,7 @@ namespace Orts.Viewer3D
             InvView = Parameters["invView"];
             LightVector = Parameters["LightVector"];
             ParticleSize = Parameters["particleSize"];
+            FineRain = Parameters["FineRain"];
             CameraTileXZ = Parameters["cameraTileXZ"];
             CurrentTime = Parameters["currentTime"];
             PrecipitationTex = Parameters["precipitation_Tex"];

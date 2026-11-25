@@ -259,6 +259,13 @@ namespace Orts.Viewer3D
         public readonly LightGlowShader LightGlowShader;
         internal readonly PantographSparkMaterial PantographSparkMaterial;
         internal readonly FogLightRenderer FogLightRenderer;
+        internal readonly StormLightning Lightning = new StormLightning();
+        StormLightningRenderer lightningRenderer;
+        internal StormLightningRenderer GetLightningRenderer(GraphicsDevice device) =>
+            lightningRenderer ??= new StormLightningRenderer(device);
+        Texture2D cabDropAtlas;
+        internal Texture2D GetCabDropAtlas(GraphicsDevice device) =>
+            cabDropAtlas ??= SharedTextureManager.LoadInternal(device, Path.Combine(Viewer.ContentPath, "CabGlassDrops.png"));
         public readonly ParticleEmitterShader ParticleEmitterShader;
         public readonly PopupWindowShader PopupWindowShader;
         public readonly PrecipitationShader PrecipitationShader;
@@ -669,11 +676,21 @@ namespace Orts.Viewer3D
             }
 
             float daylight = MathHelper.Clamp((sunDirection.Y + 0.05f) / 0.20f, 0f, 1f);
-            float overcast = mstsEnvironment ? Viewer.World.MSTSSky.mstsskyovercastFactor : Viewer.Simulator.Weather.CloudCoverFactor;
+            float overcast = frame.OvercastFactor;
             var fogColor = GetFogColor(daylight, overcast, visibility);
+            float storm = MathHelper.Clamp((overcast - 0.50f) * 2f, 0f, 1f) *
+                MathHelper.SmoothStep(0f, 1f, frame.RainAtmosphere / 0.4f);
+            float stormGrey = 0.55f * MathHelper.Clamp(sunDirection.Y * 4f + 0.1f, 0f, 1f);
+            fogColor = Color.Lerp(fogColor, new Color(new Vector3(stormGrey)), storm);
             // Even at maximum night fog, leave some contrast in the first few metres.
             float sceneFogDepth = MathHelper.Lerp(visibility, MathF.Max(visibility, 28f), 1f - daylight);
             SceneryShader.Overcast = overcast;
+            SceneryShader.Parameters["RainAtmosphere"]?.SetValue(frame.RainAtmosphere);
+            var lightning = frame.Lightning;
+            SceneryShader.Parameters["LightningFlash"]?.SetValue(lightning.Brightness);
+            if (lightning.Brightness > 0f)
+                SceneryShader.Parameters["LightningVolume"]?.SetValue(new Vector4(lightning.Origin, 1f / lightning.Radius));
+            SkyShader.Overcast = overcast;
             SceneryShader.SetFog(sceneFogDepth, ref fogColor);
             ParticleEmitterShader.SetFog(sceneFogDepth, ref fogColor);
             SkyShader.SetFog(visibility, ref fogColor, 1f - daylight);
@@ -1049,7 +1066,7 @@ namespace Orts.Viewer3D
                     shader.SetSignalCastReceiver(item.Flags);
                     shader.Parameters["CabRainPaneCount"]?.SetValue(0);
                     if (item.RainDraw is CabRain.DrawState rain && GetBlending() && !graphicsDevice.DepthStencilState.DepthBufferWriteEnable)
-                        rain.Rain.Bind(shader, graphicsDevice, TexturePath, rain.CabWorld);
+                        rain.Rain.Bind(shader, graphicsDevice, TexturePath, rain.CabWorld, Viewer.MaterialManager.GetCabDropAtlas(graphicsDevice));
                     ShaderPasses.Current.Apply();
 
                     // SamplerStates can only be set after the ShaderPasses.Current.Apply().

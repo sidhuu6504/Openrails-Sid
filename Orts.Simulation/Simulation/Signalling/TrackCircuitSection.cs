@@ -67,12 +67,6 @@ namespace Orts.Simulation.Signalling
         public TrackCircuitItems CircuitItems;                    // all items                  //
         public TrackCircuitState CircuitState;                    // normal states              //
 
-        const double SignalReleaseDelaySeconds = 60d;
-        double signalReleaseTime = double.NegativeInfinity;
-
-        internal bool SignalReleasePending => !signalRef.Simulator.PreUpdate && signalRef.Simulator.GameTime < signalReleaseTime &&
-            !CircuitState.HasTrainsOccupying();
-
         // old style deadlock definitions
         public Dictionary<int, List<int>> DeadlockTraps;          // deadlock traps             //
         public List<int> DeadlockActives;                         // list of trains with active deadlock traps //
@@ -1037,8 +1031,6 @@ namespace Orts.Simulation.Signalling
             {
                 CircuitState.TrainOccupy.RemoveTrain(thisTrain);
                 thisTrain.Train.OccupiedTrack.Remove(this);
-                if (!signalRef.Simulator.PreUpdate && !CircuitState.HasTrainsOccupying())
-                    signalReleaseTime = signalRef.Simulator.GameTime + SignalReleaseDelaySeconds;
             }
 
             RemoveTrain(thisTrain, false);   // clear occupy first to prevent loop, next clear all hanging references

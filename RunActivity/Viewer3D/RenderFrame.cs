@@ -28,7 +28,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
-using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Orts.Viewer3D.Processes;
@@ -299,7 +298,11 @@ namespace Orts.Viewer3D
         SceneryShader SceneryShader;
         Vector3 SolarDirection;
         double ClockTime;
-        float OvercastFactor;
+        internal float OvercastFactor { get; private set; }
+        internal float RainStrength { get; private set; }
+        internal float RainAtmosphere { get; private set; }
+        internal StormLightning.Flash Lightning { get; private set; }
+        SharedMaterialManager lightningMaterials;
         internal float FogVisibilityM { get; private set; } = 10000f;
         float PrecipitationIntensity;
         Camera Camera;
@@ -402,20 +405,6 @@ namespace Orts.Viewer3D
             }
         }
 
-        static float ReadWeatherMember(object obj, params string[] names)
-        {
-            if (obj == null) return 0f;
-            var type = obj.GetType();
-            foreach (var name in names)
-            {
-                var field = type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                if (field != null) return Convert.ToSingle(field.GetValue(obj));
-                var prop = type.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                if (prop != null) return Convert.ToSingle(prop.GetValue(obj));
-            }
-            return 0f;
-        }
-
         public void PrepareFrame(Viewer viewer)
         {
             if (RenderSurfaceMaterial == null)
@@ -430,14 +419,18 @@ namespace Orts.Viewer3D
             fogLightRenderer = viewer.MaterialManager.FogLightRenderer;
             float visibility = viewer.Settings.UseMSTSEnv ? viewer.World.MSTSSky.mstsskyfogDistance :
                 viewer.Simulator.Weather?.VisibilityM ?? 0f;
-            FogVisibilityM = viewer.World.WeatherControl.GetFogVisibility(visibility, ClockTime);
+            var weather = viewer.Simulator.Weather;
+            RainStrength = PrecipitationViewer.LiquidRainStrength(weather);
+            FogVisibilityM = viewer.World.WeatherControl.GetSceneFogVisibility(visibility, ClockTime,
+                RainStrength, out float rainFogBlend);
+            RainAtmosphere = RainStrength * rainFogBlend;
+            OvercastFactor = viewer.Settings.UseMSTSEnv ? viewer.World.MSTSSky.mstsskyovercastFactor : weather.CloudCoverFactor;
+            OvercastFactor = MathHelper.Lerp(OvercastFactor, 1f, RainStrength);
+            PrecipitationIntensity = weather.PrecipitationIntensityPPSPM2;
+            lightningMaterials = viewer.MaterialManager;
+            Lightning = lightningMaterials.Lightning.Update(viewer.Simulator.GameTime, RainStrength, viewer.Camera);
             fogLightDensity = FogWeather.DensityAtVisibility(FogVisibilityM);
             fogLightDaylight = MathHelper.SmoothStep(0f, 1f, (SolarDirection.Y + 0.05f) / 0.20f);
-            if (viewer.Simulator.Weather != null)
-            {
-                OvercastFactor = ReadWeatherMember(viewer.Simulator.Weather, "OvercastFactor", "Overcast");
-                PrecipitationIntensity = ReadWeatherMember(viewer.Simulator.Weather, "PricipitationIntensityPPSPM2", "PrecipitationIntensityPPSPM2", "PrecipitationIntensity");
-            }
 
             if (ShadowMapMaterial == null)
                 ShadowMapMaterial = (ShadowMapMaterial)viewer.MaterialManager.Load("ShadowMap");
@@ -840,6 +833,9 @@ namespace Orts.Viewer3D
             renderItems.Clear();
             for (var i = 0; i < (int)RenderPrimitiveSequence.Sentinel; i++)
             {
+                if (i == (int)RenderPrimitiveSequence.WorldOpaque && Lightning.Brightness > 0f)
+                    lightningMaterials.GetLightningRenderer(graphicsDevice).Draw(Lightning,
+                        XNACameraView, XNACameraProjection);
                 if (i == (int)RenderPrimitiveSequence.InteriorOpaque)
                     CaptureCabRainScene(graphicsDevice);
                 if (i == (int)RenderPrimitiveSequence.Lights && HasFogLightScattering && fogLights.Count > 0)

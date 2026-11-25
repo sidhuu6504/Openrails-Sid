@@ -66,6 +66,7 @@ namespace Orts.Viewer3D
         public List<WorldFile> WorldFiles = new List<WorldFile>();
         int TileX;
         int TileZ;
+        int LoadedRadius = -1;
         int VisibleTileX;
         int VisibleTileZ;
 
@@ -79,23 +80,22 @@ namespace Orts.Viewer3D
         {
             var cancellation = Viewer.LoaderProcess.CancellationToken;
 
-            if (TileX != VisibleTileX || TileZ != VisibleTileZ)
+            int tileX = VisibleTileX, tileZ = VisibleTileZ;
+            int needed = (int)Math.Ceiling(Viewer.Settings.ViewingDistance / 2048f);
+            if (TileX != tileX || TileZ != tileZ || LoadedRadius != needed)
             {
-                TileX = VisibleTileX;
-                TileZ = VisibleTileZ;
                 var worldFiles = WorldFiles;
                 var newWorldFiles = new List<WorldFile>();
                 var oldWorldFiles = new List<WorldFile>(worldFiles);
-                var needed = (int)Math.Ceiling((float)Viewer.Settings.ViewingDistance / 2048f);
                 for (var x = -needed; x <= needed; x++)
                 {
                     for (var z = -needed; z <= needed; z++)
                     {
                         if (cancellation.IsCancellationRequested)
                             break;
-                        var tile = worldFiles.FirstOrDefault(t => t.TileX == TileX + x && t.TileZ == TileZ + z);
+                        var tile = worldFiles.FirstOrDefault(t => t.TileX == tileX + x && t.TileZ == tileZ + z);
                         if (tile == null)
-                            tile = LoadWorldFile(TileX + x, TileZ + z, x == 0 && z == 0);
+                            tile = LoadWorldFile(tileX + x, tileZ + z, x == 0 && z == 0);
                         if (tile != null)
                         {
                             newWorldFiles.Add(tile);
@@ -103,9 +103,18 @@ namespace Orts.Viewer3D
                         }
                     }
                 }
+                if (cancellation.IsCancellationRequested)
+                {
+                    foreach (var tile in newWorldFiles.Except(worldFiles))
+                        tile.Unload();
+                    return;
+                }
                 foreach (var tile in oldWorldFiles)
                     tile.Unload();
                 WorldFiles = newWorldFiles;
+                TileX = tileX;
+                TileZ = tileZ;
+                LoadedRadius = needed;
                 Viewer.tryLoadingNightTextures = true; // when Tiles loaded change you can try
                 Viewer.tryLoadingDayTextures = true; // when Tiles loaded change you can try
             }

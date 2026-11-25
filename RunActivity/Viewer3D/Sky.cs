@@ -369,7 +369,6 @@ namespace Orts.Viewer3D
             SkyShader.LightVector = Viewer.World.Sky.SolarDirection;
             SkyShader.Time = (float)Viewer.Simulator.ClockTime / 100000;
             SkyShader.MoonScale = SkyPrimitive.RadiusM / 20;
-            SkyShader.Overcast = Viewer.Simulator.Weather.CloudCoverFactor;
             SkyShader.CloudScalePosition = Viewer.World.WeatherControl.CloudScalePosition;
 
             for (var i = 0; i < 5; i++)

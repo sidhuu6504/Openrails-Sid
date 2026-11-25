@@ -583,7 +583,6 @@ namespace Orts.Viewer3D
             MSTSSkyShader.LightVector = Viewer.World.MSTSSky.mstsskysolarDirection;
             MSTSSkyShader.Time = (float)Viewer.Simulator.ClockTime / 100000;
             MSTSSkyShader.MoonScale = MSTSSkyConstants.skyRadius / 20;
-            MSTSSkyShader.Overcast = Viewer.World.MSTSSky.mstsskyovercastFactor;
             MSTSSkyShader.CloudScalePosition = Viewer.World.WeatherControl.CloudScalePosition;
 
             for (var i = 0; i < 5; i++)

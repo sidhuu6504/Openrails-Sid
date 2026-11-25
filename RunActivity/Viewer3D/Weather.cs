@@ -87,6 +87,9 @@ namespace Orts.Viewer3D
             float blend = MathHelper.SmoothStep(0f, 1f, density / 0.08f);
             return 1f / MathHelper.Lerp(1f / visibilityM, 1f / scheduledVisibility, blend);
         }
+
+        internal static float RainFogBlend(double clockTime) =>
+            1f - MathHelper.SmoothStep(0f, 1f, ScheduledDensity(clockTime) / EveningDensity);
     }
 
     // TODO: Probably everything in here, except sounds, should be in the simulator
@@ -102,9 +105,23 @@ namespace Orts.Viewer3D
             return manualFogOverride || MPManager.IsMultiPlayer() ? weatherVisibility : FogWeather.WithSchedule(weatherVisibility, clockTime);
         }
 
+        internal float GetSceneFogVisibility(float visibilityM, double clockTime, float rainStrength, out float rainFogBlend)
+        {
+            float baseline = GetFogVisibility(visibilityM, clockTime);
+            rainFogBlend = manualFogOverride || MPManager.IsMultiPlayer() ? 0f : FogWeather.RainFogBlend(clockTime);
+            if (rainFogBlend <= 0f || rainStrength <= 0f)
+                return baseline;
+
+            // Blend the daytime rain extinction out as the scheduled haze forms.
+            // After sunset the scheduled/weather visibility is the single fog target.
+            float rainExtinction = rainStrength * rainStrength / 215f;
+            return 1f / (1f / baseline + rainExtinction * rainFogBlend);
+        }
+
         internal float BeginManualFogAdjustment(float visibilityM)
         {
-            float currentVisibility = GetFogVisibility(visibilityM, Viewer.Simulator.ClockTime);
+            float currentVisibility = GetSceneFogVisibility(visibilityM, Viewer.Simulator.ClockTime,
+                PrecipitationViewer.LiquidRainStrength(Weather), out _);
             manualFogOverride = true;
             return currentVisibility;
         }

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Coordinates are XNA, metres: negate MSTS Z for origins and blade endpoints.
+     u points right; v points upward along the tilted glass.
+     Pane dimensions and blade endpoints were measured from KRG_WAP7Cab.s.
+     This profile still needs visual validation in the simulator. -->
+<CabRain version="1">
+  <Pane texture="KRG_GlassNEW" origin="-1.124077 2.827939 -9.530618"
+        u="1.017113 0 0" v="0 0.668693 0.240143" tolerance="0.015">
+    <Blade node="EXTERNALWIPERS:0:7" a="0 -0.201 -0.060" b="0 0.201 0.060" width="0.025" />
+  </Pane>
+  <Pane texture="KRG_GlassNEW" origin="0.106931 2.827939 -9.530618"
+        u="1.017113 0 0" v="0 0.668693 0.240143" tolerance="0.015">
+    <Blade node="EXTERNALWIPERS:0:5" a="0 -0.201 0.060" b="0 0.201 -0.060" width="0.025" />
+  </Pane>
+  <Pane texture="KRG_GlassNEW" origin="-1.124077 2.827939 9.530618"
+        u="1.017113 0 0" v="0 0.668693 -0.240143" tolerance="0.015">
+    <Blade node="EXTERNALWIPERS:0:2" a="0 -0.201 0.060" b="0 0.201 -0.060" width="0.025" />
+  </Pane>
+  <Pane texture="KRG_GlassNEW" origin="0.106931 2.827939 9.530618"
+        u="1.017113 0 0" v="0 0.668693 -0.240143" tolerance="0.015">
+    <!-- This model's rear-right blade vertices are offset in node-local Z. -->
+    <Blade node="EXTERNALWIPERS:0:4" a="-0.002 -0.201 -18.956" b="-0.002 0.201 -18.836" width="0.025" />
+  </Pane>
+</CabRain>

@@ -328,7 +328,7 @@ namespace Orts.Viewer3D
         }
 
         /// <summary>Render-thread only. Bind before pass.Apply for each matching glass primitive.</summary>
-        public void Bind(Effect shader, GraphicsDevice device, string texturePath, Matrix cabWorld)
+        public void Bind(Effect shader, GraphicsDevice device, string texturePath, Matrix cabWorld, Texture2D dropletAtlas)
         {
             shader.Parameters["CabRainPaneCount"]?.SetValue(0);
             if (disposed || shader.Parameters["CabRainPaneCount"] == null) return;
@@ -366,6 +366,7 @@ namespace Orts.Viewer3D
             shader.Parameters["CabRainNormals"].SetValue(normals);
             shader.Parameters["CabRainEnabled"].SetValue(enabled);
             shader.Parameters["CabRainMaskTexture"].SetValue(mask);
+            shader.Parameters["CabRainDropAtlas"]?.SetValue(dropletAtlas);
             shader.Parameters["CabRainTime"].SetValue(upload.Time);
             shader.Parameters["CabRainIntensity"]?.SetValue(upload.RainIntensity);
             shader.Parameters["CabRainVisibilityStrength"].SetValue(1f);
