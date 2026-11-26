@@ -31,7 +31,7 @@ float4   CloudScalePosition;
 float3   SkyColor;
 float3   FogColor;
 float2   Sunrise; // fog warmth and clear-sky warmth
-float    MorningMistStrength;
+float    SkyMistOpacity;
 float4   Fog;
 float2   MoonColor;
 float2   MoonTexCoord;
@@ -194,21 +194,20 @@ float4 PSSky(uniform bool warmSunrise, VERTEX_OUTPUT In) : COLOR
 	float3 direction = normalize(In.Normal);
 	float3 sunDirection = LightVector.xyz * LightVector.w;
 	float3 warmFog = FogColor;
+	float skyFog = saturate((1 - direction.y) * Fog.x);
+	float skyFogWeight = lerp(skyFog, 1.0, SkyMistOpacity);
 	float angleRcp;
 	if (warmSunrise)
 	{
-		warmFog = SunriseFogColor(MorningMistColor(FogColor, MorningMistStrength), direction, sunDirection, Sunrise.x);
+		warmFog = SunriseFogColor(warmFog, direction, sunDirection, Sunrise.x);
 		float3 warmSky = SunriseFogColor(skyColor.rgb, direction, sunDirection, Sunrise.y * 0.48);
-		float skyFog = saturate((1 - direction.y) * Fog.x);
-		// The foreground air is still visible when the ray ends in the open sky.
-		float skyMist = 1.0 - exp2(-PeakMorningMistOpticalDepth(MorningMistStrength));
-		skyColor.rgb = lerp(warmSky, warmFog, lerp(skyFog, 1.0, skyMist));
+		skyColor.rgb = lerp(warmSky, warmFog, skyFogWeight);
 		float solarAngle = acos(clamp(dot(sunDirection, direction), -1.0, 1.0));
 		angleRcp = (1.0 - Sunrise.y * 0.8) / max(solarAngle, lerp(0.006, 0.085, Sunrise.y));
 	}
 	else
 	{
-		skyColor.rgb = lerp(skyColor.rgb, FogColor, saturate((1 - In.Normal.y) * Fog.x));
+		skyColor.rgb = lerp(skyColor.rgb, warmFog, skyFogWeight);
 		angleRcp = 1 / acos(dot(LightVector.xyz, In.Normal) * LightVector.w / length(In.Normal));
 	}
 	
@@ -271,7 +270,7 @@ float4 PSMoon(VERTEX_OUTPUT In) : COLOR
 	moonColor.a *= MoonColor.x;
 	
 	// Fogging
-	moonColor.rgb = lerp(moonColor.rgb, FogColor.rgb, saturate((1 - In.Normal.y) * Fog.x));
+	moonColor.rgb = lerp(moonColor.rgb, FogColor.rgb, lerp(saturate((1 - In.Normal.y) * Fog.x), 1.0, SkyMistOpacity));
 	
 	// Mask stars behind dark side (mask fades in)
 	moonColor.a += moonMask.r * MoonColor.y;
@@ -288,15 +287,13 @@ float4 PSClouds(uniform bool warmSunrise, VERTEX_OUTPUT In) : COLOR
     // Fogging
     float3 direction = normalize(In.Normal);
     float3 sunDirection = LightVector.xyz * LightVector.w;
-    float fogWeight = saturate((1 - direction.y) * Fog.x);
+    float fogWeight = lerp(saturate((1 - direction.y) * Fog.x), 1.0, SkyMistOpacity);
     float3 warmFog = FogColor;
     float3 warmCloud = cloudColor.rgb;
     if (warmSunrise)
     {
-        warmFog = SunriseFogColor(MorningMistColor(FogColor, MorningMistStrength), direction, sunDirection, Sunrise.x);
+        warmFog = SunriseFogColor(warmFog, direction, sunDirection, Sunrise.x);
         warmCloud = SunriseFogColor(cloudColor.rgb, direction, sunDirection, Sunrise.y * 0.38);
-        float skyMist = 1.0 - exp2(-PeakMorningMistOpticalDepth(MorningMistStrength));
-        fogWeight = lerp(fogWeight, 1.0, skyMist);
     }
     cloudColor.rgb = lerp(warmCloud, warmFog, fogWeight);
 	

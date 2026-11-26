@@ -1,0 +1,16 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<CabRain version="1">
+  <!-- Pane coordinates are in XNA metres. Door entries use the animated node's local coordinates. -->
+  <Pane texture="GLASS" origin="-1.063553 2.897490 8.922153" u="0.977282 0.000000 -0.000714" v="-0.000221 0.675418 -0.302285" tolerance="0.018" />
+  <Pane texture="GLASS" origin="0.086709 2.897439 8.921336" u="0.977285 0.000000 -0.000714" v="-0.000221 0.675384 -0.302269" tolerance="0.018" />
+  <Pane texture="GLASS" origin="-1.063553 2.897489 -8.922152" u="0.977282 -0.000000 0.000713" v="-0.000221 0.675419 0.302284" tolerance="0.018" />
+  <Pane texture="GLASS" origin="0.086709 2.897439 -8.921334" u="0.977285 -0.000000 0.000713" v="-0.000221 0.675384 0.302268" tolerance="0.018" />
+  <Pane texture="GLASS" origin="1.465754 2.901982 8.304022" u="0.001149 -0.000000 0.253045" v="-0.000681 0.608854 0.000003" tolerance="0.020" />
+  <Pane texture="GLASS" origin="-1.465754 2.901982 8.304022" u="-0.001149 -0.000000 0.253045" v="0.000681 0.608854 0.000003" tolerance="0.020" />
+  <Pane texture="GLASS" origin="1.466903 2.901982 -8.557066" u="-0.001149 -0.000000 0.253045" v="-0.000681 0.608854 -0.000003" tolerance="0.020" />
+  <Pane texture="GLASS" origin="-1.466903 2.901982 -8.557066" u="0.001149 -0.000000 0.253045" v="0.000681 0.608854 -0.000003" tolerance="0.020" />
+  <Pane texture="GLASS" node="LEFTDOOR:0:1" origin="-0.009388 0.184477 0.071094" u="0.000490 -0.000000 0.506419" v="0.001000 0.568223 -0.000001" tolerance="0.020" />
+  <Pane texture="GLASS" node="RIGHTDOOR:0:1" origin="0.009389 0.184477 0.071094" u="-0.000491 -0.000000 0.506419" v="-0.001001 0.568223 -0.000001" tolerance="0.020" />
+  <Pane texture="GLASS" node="LEFTDOOR:0:2" origin="-0.009388 0.184477 0.071094" u="0.000490 -0.000000 0.506419" v="0.001000 0.568223 -0.000001" tolerance="0.020" />
+  <Pane texture="GLASS" node="RIGHTDOOR:0:2" origin="0.009389 0.184477 0.071094" u="-0.000491 -0.000000 0.506419" v="-0.001001 0.568223 -0.000001" tolerance="0.020" />
+</CabRain>

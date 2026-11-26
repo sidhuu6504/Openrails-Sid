@@ -37,6 +37,8 @@ static float2 texCoords[4] = { float2(0, 0), float2(0.25f, 0), float2(0.25f, 0.2
 static float3 offsets[4] = { float3(-0.5f, 0.5f, 0), float3(0.5f, 0.5f, 0), float3(0.5f, -0.5f, 0), float3(-0.5f, -0.5f, 0) };
 
 float4 Fog;
+float4 FogMedium;
+#include "SunriseFog.fxh"
 
 // Textures
 texture particle_Tex;
@@ -70,6 +72,7 @@ struct VERTEX_OUTPUT
 	float4 Position	: POSITION;
 	float2 TexCoord : TEXCOORD0;
 	float4 Color_Age : TEXCOORD1;
+	float EyeDepth : TEXCOORD2;
 };
 
 struct PIXEL_INPUT
@@ -121,6 +124,7 @@ VERTEX_OUTPUT VSParticles(in VERTEX_INPUT In)
 	In.StartPosition_StartTime.xyz += up * vertOffset.y;
 	
 	Out.Position = mul(float4(In.StartPosition_StartTime.xyz, 1), worldViewProjection);
+	Out.EyeDepth = max(0.0, Out.Position.w);
 	
 	Out.TexCoord = texCoords[vertIdx];
 	float texAtlasPosition = In.TileXY_Vertex_ID.w;
@@ -151,8 +155,6 @@ void _PSApplyDay2Night(inout float3 Color)
 	// This is the return value used to darken scenery
 	float adjustment;
 	
-	Color.rgb = lerp(Color.rgb, Fog.rgb, Fog.a);
-	
 	if (LightVector.y < finishNightTrans)
 		adjustment = minDarknessCoeff;
 	else if (LightVector.y > startNightTrans)
@@ -171,6 +173,8 @@ float4 PSParticles(in VERTEX_OUTPUT In) : COLOR0
 	float4 tex = tex2D(ParticleSamp, In.TexCoord);
 	tex.rgb *= In.Color_Age.rgb;
 	_PSApplyDay2Night(tex.rgb);
+	float fogWeight = 1.0 - WorldFogTransmission(In.EyeDepth, FogMedium);
+	tex.rgb = lerp(tex.rgb, FogMistColor(Fog.rgb, FogMedium.y, saturate((LightVector.y + 0.05) / 0.20)), fogWeight);
 	tex.a *= alpha;
 	return tex;
 }

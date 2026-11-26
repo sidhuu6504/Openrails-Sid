@@ -46,7 +46,18 @@ namespace Orts.Viewer3D
         const float LateMorningDensity = 0.16f;
         internal const float MorningFadeStartHour = 8.75f;
         internal const float MorningFadeEndHour = 9.25f;
-        internal const float PeakMorningMistExtinction = 0.00075f;
+        internal static Vector4 Medium(float visibilityM, float daylight)
+        {
+            float density = DensityAtVisibility(visibilityM);
+            float strength = density / OvernightDensity;
+            float transition = MathHelper.SmoothStep(0f, 1f, density / 0.12f);
+            float depth = MathHelper.Lerp(visibilityM, MathF.Max(visibilityM, 28f), 1f - daylight);
+            float background = MathHelper.Lerp(1f / depth, 1f / MathF.Max(depth, ClearVisibilityM), transition);
+            // Use the same foreground and distant mist at every hour. Exceptionally
+            // dense route/manual fog also reduces visibility inside the first 500 m.
+            float heavy = MathHelper.Clamp((density - OvernightDensity) / (1f - OvernightDensity), 0f, 1f);
+            return new Vector4(background, strength, 0.00075f * strength + 0.028f * heavy * heavy, 0.0055f * strength);
+        }
 
         internal static float DensityAtVisibility(float visibilityM)
         {
@@ -79,9 +90,8 @@ namespace Orts.Viewer3D
 
         static double ClockHours(double seconds) => (seconds / 3600d % 24d + 24d) % 24d;
 
-        internal static float WithSchedule(float visibilityM, double clockTime, out Vector4 morningExtinction)
+        internal static float WithSchedule(float visibilityM, double clockTime)
         {
-            morningExtinction = Vector4.Zero;
             float density = ScheduledDensity(clockTime);
             if (density <= 0f)
                 return visibilityM;
@@ -92,18 +102,7 @@ namespace Orts.Viewer3D
 
             // Blend optical depth from the route's clear-weather baseline as the fog lifts or first forms.
             float blend = MathHelper.SmoothStep(0f, 1f, density / 0.08f);
-            float visibilityWithSchedule = 1f / MathHelper.Lerp(1f / visibilityM, 1f / scheduledVisibility, blend);
-            double hours = ClockHours(clockTime);
-            if (hours >= 5.5d && hours < MorningFadeEndHour)
-            {
-                float transition = MathHelper.SmoothStep(0f, 1f, (float)((hours - 5.5d) * 3d)) * blend;
-                float morningStrength = MathHelper.Clamp((DensityAtVisibility(visibilityWithSchedule) -
-                    DensityAtVisibility(visibilityM)) / OvernightDensity, 0f, 1f);
-                // Keep some moisture nearby for visible scattering, with most extinction building in the distance.
-                morningExtinction = new Vector4(transition, 1f / visibilityM,
-                    PeakMorningMistExtinction * morningStrength, 0.0055f * morningStrength);
-            }
-            return visibilityWithSchedule;
+            return 1f / MathHelper.Lerp(1f / visibilityM, 1f / scheduledVisibility, blend);
         }
 
         internal static float RainFogBlend(double clockTime) =>
@@ -117,17 +116,16 @@ namespace Orts.Viewer3D
         public readonly Weather Weather;
         bool manualFogOverride;
 
-        internal float GetFogVisibility(float visibilityM, double clockTime, out Vector4 morningExtinction)
+        internal float GetFogVisibility(float visibilityM, double clockTime)
         {
-            morningExtinction = Vector4.Zero;
             float weatherVisibility = float.IsFinite(visibilityM) && visibilityM > 0f ? visibilityM : 10000f;
             return manualFogOverride || MPManager.IsMultiPlayer() ? weatherVisibility :
-                FogWeather.WithSchedule(weatherVisibility, clockTime, out morningExtinction);
+                FogWeather.WithSchedule(weatherVisibility, clockTime);
         }
 
-        internal float GetSceneFogVisibility(float visibilityM, double clockTime, float rainStrength, out float rainFogBlend, out Vector4 morningExtinction)
+        internal float GetSceneFogVisibility(float visibilityM, double clockTime, float rainStrength, out float rainFogBlend)
         {
-            float baseline = GetFogVisibility(visibilityM, clockTime, out morningExtinction);
+            float baseline = GetFogVisibility(visibilityM, clockTime);
             rainFogBlend = manualFogOverride || MPManager.IsMultiPlayer() ? 0f : FogWeather.RainFogBlend(clockTime);
             if (rainFogBlend <= 0f || rainStrength <= 0f)
                 return baseline;
@@ -135,14 +133,13 @@ namespace Orts.Viewer3D
             // Blend the daytime rain extinction out as the scheduled haze forms.
             // After sunset the scheduled/weather visibility is the single fog target.
             float rainExtinction = rainStrength * rainStrength * rainFogBlend / 215f;
-            morningExtinction.Y += rainExtinction;
             return 1f / (1f / baseline + rainExtinction);
         }
 
         internal float BeginManualFogAdjustment(float visibilityM)
         {
             float currentVisibility = GetSceneFogVisibility(visibilityM, Viewer.Simulator.ClockTime,
-                PrecipitationViewer.LiquidRainStrength(Weather), out _, out _);
+                PrecipitationViewer.LiquidRainStrength(Weather), out _);
             manualFogOverride = true;
             return currentVisibility;
         }

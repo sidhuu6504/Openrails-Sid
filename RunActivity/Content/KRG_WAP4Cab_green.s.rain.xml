@@ -1,0 +1,16 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<CabRain version="1">
+  <!-- Pane coordinates are in XNA metres. Door entries use the animated node's local coordinates. -->
+  <Pane texture="KRG_GlassNEW" origin="-1.051133 2.885557 8.792940" u="0.996376 -0.000000 0.002405" v="0.000652 0.583686 -0.269932" tolerance="0.018">
+    <Blade node="EXTERNALWIPERS:0:1" a="0.06 0.061 -0.029" b="0.33 0.31 -0.139" width="0.021" />
+  </Pane>
+  <Pane texture="KRG_GlassNEW" origin="0.053462 2.887476 8.794719" u="0.996397 -0.000000 0.002405" v="0.000650 0.581875 -0.269094" tolerance="0.018">
+    <Blade node="EXTERNALWIPERS:0:0" a="-0.06 0.057 -0.029" b="-0.35 0.29 -0.14" width="0.021" />
+  </Pane>
+  <Pane texture="KRG_GlassNEW" origin="-1.051636 2.883999 -8.789499" u="0.996354 0.000000 -0.004375" v="0.001180 0.585158 0.268640" tolerance="0.018">
+    <Blade node="EXTERNALWIPERS:0:4" a="0.06 0.061 0.029" b="0.33 0.31 0.139" width="0.021" />
+  </Pane>
+  <Pane texture="KRG_GlassNEW" origin="0.052939 2.886779 -8.793074" u="0.996392 0.000000 -0.004375" v="0.001174 0.582579 0.267456" tolerance="0.018">
+    <Blade node="EXTERNALWIPERS:0:5" a="-0.06 0.057 0.029" b="-0.35 0.29 0.14" width="0.021" />
+  </Pane>
+</CabRain>

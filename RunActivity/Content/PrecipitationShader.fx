@@ -131,7 +131,12 @@ float4 PSPrecipitation(in VERTEX_OUTPUT In) : COLOR0
 {
 	float4 color = tex2D(PrecipitationSamp, In.TexCoord);
 	if (FineRain > 0)
-		color = float4(0.87, 0.90, 0.94, saturate(color.a * In.Fade * 1.08));
+	{
+		float daylight = smoothstep(-0.1, 0.10, LightVector.y);
+		float3 rainColor = lerp(float3(0.44, 0.49, 0.56), float3(0.783, 0.81, 0.846), daylight);
+		float opacity = color.a * In.Fade * lerp(1.38, 1.18, daylight);
+		return float4(rainColor, saturate(opacity));
+	}
 	_PSApplyDay2Night(color);
 	return color;
 }

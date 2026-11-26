@@ -237,11 +237,10 @@ namespace Orts.Viewer3D
 
         internal bool SupportsHeadlightFog => headlightFogExtinction != null;
 
-        internal void SetHeadlightFog(float visibilityM)
+        internal void SetHeadlightFog(float mistStrength)
         {
-            float density = FogWeather.DensityAtVisibility(visibilityM);
-            // Base-2 extinction per metre. The receiving surface already fades over the return path.
-            headlightFogExtinction?.SetValue(0.202f * density * density);
+            // Keep the intense headlight core compact in dense air, on top of medium transmission.
+            headlightFogExtinction?.SetValue(0.053f * mistStrength * mistStrength);
         }
 
         public void SetLightVector_ZFar(Vector3 sunDirection, int zFar)

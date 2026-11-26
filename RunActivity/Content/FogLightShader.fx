@@ -3,7 +3,7 @@ float3 LightPosition;
 float3 LightDirection;
 float4 LightShape; // reciprocal beam length, lens scattering radius, beam radius growth, beam view attenuation
 float3 LightColor;
-float2 Medium; // fog density and extinction per metre
+float3 Medium; // density, local extinction, foreground optical depth
 
 struct FogVertex
 {
@@ -43,8 +43,11 @@ float4 PS(FogVertex input) : COLOR0
     float viewDistance = length(input.ViewPosition);
     // Slight forward scattering keeps lights facing the camera stronger than their side view.
     float phaseCos = dot(delta, -input.ViewPosition) / max(lightDistance * viewDistance, 0.0001f);
-    float phase = lerp(0.55f, 1.0f, saturate(phaseCos * 0.5f + 0.5f));
-    float transmission = exp(-Medium.y * (lightDistance + 0.65f * viewDistance));
+    float phase = 0.775f + 0.225f * phaseCos;
+    // The local volumes are short. Use the foreground profile with the two path
+    // lengths combined to keep the additive pass within the Reach shader budget.
+    float pathLength = lightDistance + viewDistance;
+    float transmission = exp2(-Medium.y * pathLength - Medium.z * saturate(pathLength / 29.0f));
     // The spacing is along the view axis; correct it for off-axis rays in wide camera views.
     float sampleLength = input.SliceThickness * viewDistance / max(-input.ViewPosition.z, 0.01f);
     float scattering = Medium.x * sampleLength * transmission * profile * phase;

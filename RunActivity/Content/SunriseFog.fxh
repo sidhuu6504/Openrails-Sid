@@ -8,24 +8,25 @@ float3 SunriseFogColor(float3 baseColor, float3 viewDirection, float3 sunDirecti
     return lerp(baseColor, float3(0.88, 0.89, 0.90), scatter);
 }
 
-float PeakMorningMistOpticalDepth(float strength)
+float NearMistOpticalDepth(float distanceM, float strength)
 {
-    return 0.52 * strength;
+    return 0.52 * strength * (1.0 - exp2(-distanceM / 11.0));
 }
 
-float MorningMistOpticalDepth(float distanceM, float strength)
+float3 FogMistColor(float3 fogColor, float strength, float daylight)
 {
-    // A soft foreground contribution joins the long-distance extinction everywhere in the scene.
-    // There is no ground-height or camera-radius boundary.
-    return PeakMorningMistOpticalDepth(strength) * (1.0 - exp2(-distanceM / 11.0));
+    float lightLevel = saturate(max(fogColor.r, max(fogColor.g, fogColor.b)) / 0.80);
+    return lerp(fogColor, float3(0.87, 0.88, 0.89) * lightLevel, 0.65 * saturate(strength) * daylight);
 }
 
-float3 MorningMistColor(float3 fogColor, float strength)
+// Reciprocal background visibility, mist strength, uniform and distant extinction.
+float LocalFogTransmission(float distanceM, float4 medium)
 {
-    return lerp(fogColor, float3(0.87, 0.88, 0.89), 0.65 * strength);
+    float background = 2.0 / (1.0 + exp(2.0 * distanceM * medium.x));
+    return background * exp2(-NearMistOpticalDepth(distanceM, medium.y) - distanceM * medium.z);
 }
 
-float MorningFogOpacity(float distanceM, float3 extinction, float mistStrength)
+float WorldFogTransmission(float distanceM, float4 medium)
 {
     const float distantFogStartM = 500.0;
     const float distantFogRampM = 300.0;
@@ -33,9 +34,5 @@ float MorningFogOpacity(float distanceM, float3 extinction, float mistStrength)
     float t = saturate(beyond / distantFogRampM);
     // Integrate the density ramp so both the fog and its rate of change stay continuous.
     float hazeDistance = distantFogRampM * t * t * t * (1.0 - 0.5 * t) + max(0.0, beyond - distantFogRampM);
-    float routeTransmittance = 2.0 / (1.0 + exp(2.0 * distanceM * extinction.x));
-    float opticalDepth = MorningMistOpticalDepth(distanceM, mistStrength) +
-        distanceM * extinction.y + hazeDistance * extinction.z;
-    float morningTransmittance = exp2(-opticalDepth);
-    return 1.0 - routeTransmittance * morningTransmittance;
+    return LocalFogTransmission(distanceM, medium) * exp2(-hazeDistance * medium.w);
 }

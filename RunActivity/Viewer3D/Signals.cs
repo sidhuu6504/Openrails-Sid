@@ -452,6 +452,8 @@ namespace Orts.Viewer3D
                         lensDirection.Normalize();
                         frame.AddFogLight(FogLight.Beam(FogBeamKind.Signal, lensPosition, lensDirection, 3.2f, 0.27f,
                             slp.Radius, castColor, 0.65f));
+                        if (Viewer.Settings.SignalLightGlow)
+                            frame.AddSignalFogGlow(lensPosition, lensDirection, slp.Radius, castColor);
                     }
 
                     void renderEffect(Material material)

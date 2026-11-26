@@ -1,0 +1,28 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<CabRain version="1">
+  <!-- Pane coordinates are in XNA metres. Door entries use the animated node's local coordinates. -->
+  <Pane texture="GlassCAB" origin="-1.056876 2.750063 9.516419" u="0.930757 -0.000000 0.000000" v="0.000000 0.694289 -0.231919" tolerance="0.018">
+    <Blade node="EXTERNALWIPERS:0:8" a="0 -0.21 0.008" b="0 0.21 0.013" width="0.021" />
+  </Pane>
+  <Pane texture="GlassCAB" origin="0.126119 2.750063 9.516419" u="0.930757 -0.000000 0.000000" v="0.000000 0.694289 -0.231919" tolerance="0.018">
+    <Blade node="EXTERNALWIPERS:0:11" a="0 -0.21 -0.008" b="0 0.21 -0.013" width="0.021" />
+  </Pane>
+  <Pane texture="GlassCAB" origin="-1.056876 2.750063 -9.516418" u="0.930757 -0.000000 0.000000" v="0.000000 0.694288 0.231918" tolerance="0.018">
+    <Blade node="EXTERNALWIPERS:0:5" a="0 -0.21 0.013" b="0 0.21 0.008" width="0.021" />
+  </Pane>
+  <Pane texture="GlassCAB" origin="0.126119 2.750063 -9.516418" u="0.930757 -0.000000 0.000000" v="0.000000 0.694288 0.231918" tolerance="0.018">
+    <Blade node="EXTERNALWIPERS:0:2" a="0 -0.21 0.008" b="0 0.21 0.013" width="0.021" />
+  </Pane>
+  <Pane texture="GlassCAB" origin="-1.427731 2.724090 8.857619" u="0.017911 -0.000000 0.362086" v="-0.003717 0.665478 0.000184" tolerance="0.020" />
+  <Pane texture="GlassCAB" origin="1.427718 2.724090 8.857637" u="-0.015331 -0.000000 0.362177" v="0.002787 0.665478 0.000118" tolerance="0.020" />
+  <Pane texture="GlassCAB" origin="-1.412388 2.724091 -9.219815" u="-0.015331 -0.000000 0.362178" v="-0.002787 0.665477 -0.000118" tolerance="0.020" />
+  <Pane texture="GlassCAB" origin="1.409820 2.724091 -9.219705" u="0.017911 -0.000000 0.362088" v="0.003716 0.665477 -0.000184" tolerance="0.020" />
+  <Pane texture="GlassCAB" node="LEFTDOOR:0:0" origin="-0.014094 0.128480 0.045492" u="0.003483 -0.000000 0.487561" v="0.003300 0.632493 -0.000024" tolerance="0.020" />
+  <Pane texture="GlassCAB" node="RIGHTDOOR:0:0" origin="0.187393 0.334678 0.020456" u="0.426214 -0.000000 0.000000" v="0.000000 0.390643 0.000000" tolerance="0.020" />
+  <Pane texture="GlassCAB" node="RIGHTDOOR:0:0" origin="0.187393 0.334679 -0.004763" u="0.426214 0.000000 0.000000" v="0.000000 0.390643 0.000000" tolerance="0.020" />
+  <Pane texture="GlassCAB" node="LEFTDOOR:0:0_001" origin="-0.014034 0.137761 0.043614" u="0.004811 -0.000000 0.487434" v="-0.003307 0.632404 0.000033" tolerance="0.020" />
+  <Pane texture="GlassCAB" node="RIGHTDOOR:0:1" origin="-0.613607 0.334678 -0.020456" u="0.426214 0.000000 0.000000" v="0.000000 0.390643 0.000000" tolerance="0.020" />
+  <Pane texture="GlassCAB" node="RIGHTDOOR:0:1" origin="-0.613607 0.334679 0.004764" u="0.426214 -0.000000 0.000000" v="0.000000 0.390643 -0.000001" tolerance="0.020" />
+  <Pane texture="GlassCAB" node="LEFTDOOR:0:0_002" origin="0.016709 0.128524 0.046149" u="-0.028898 -0.000000 0.486601" v="-0.003302 0.632405 -0.000196" tolerance="0.020" />
+  <Pane texture="GlassCAB" node="LEFTDOOR:0:0_003" origin="0.010992 0.128524 0.045833" u="-0.024068 -0.000000 0.486863" v="0.003304 0.632405 0.000163" tolerance="0.020" />
+</CabRain>

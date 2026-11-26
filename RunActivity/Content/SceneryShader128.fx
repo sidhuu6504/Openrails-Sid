@@ -63,8 +63,9 @@ float4 ProjectedLightPositions[MAX_PROJECTED_LIGHTS]; // xyz position, w recipro
 float4 ProjectedLightDirections[MAX_PROJECTED_LIGHTS]; // xyz direction, w cone softness
 float4 ProjectedLightColors[MAX_PROJECTED_LIGHTS]; // rgb color, a fade and daylight intensity
 float2   Overcast;      // Lower saturation & brightness when overcast. x = FullBrightness, y = HalfBrightness
-float RainAtmosphere;
+float4 FogMedium;
 float LightningFlash;
+float3 LightningTint;
 float4 LightningVolume; // xyz: cloud light origin, w: reciprocal spread radius
 float3   ViewerPos;     // Viewer's world coordinates.
 float    ImageTextureIsNight;
@@ -662,6 +663,8 @@ float3 CalculatePBRLight(float3 L, float3 V, float3 N, float3 albedo, float roug
 }
 
 // Forward/downward lamp beam. Analytic hood cutoff, not mesh shadow-map occlusion.
+#include "SunriseFog.fxh"
+
 void _PSApplySignalCastLights(inout float3 Color, in float3 OriginalColor, in VERTEX_OUTPUT In)
 {
     bool isHousing = SignalCastReceiver == 1;
@@ -725,7 +728,7 @@ void _PSApplySignalCastLights(inout float3 Color, in float3 OriginalColor, in VE
             // Keep the original white-lamp gain on both the housing and the spill.
             float whiteSignalGain = isWhite ? 0.08f : 1.0f;
             Color += OriginalColor * signalRGB * SignalCastLightColors[i].a
-                * illumination * diffuse * whiteSignalGain;
+                * illumination * diffuse * whiteSignalGain * LocalFogTransmission(distance, FogMedium);
         }
     }
 }
@@ -757,7 +760,10 @@ void _PSApplyHeadlights(inout float3 Color, in float3 OriginalColor, in VERTEX_O
                     float falloff = saturate((coneDot - minDot) / max(1.0f - minDot, 0.0001f))
                         * saturate(1.0f - distanceRatio * distanceRatio);
                     if (signedRange < 0)
-                        falloff *= exp2(-HeadlightFogExtinction * distanceToLight);
+                        falloff *= WorldFogTransmission(distanceToLight, FogMedium) *
+                            exp2(-HeadlightFogExtinction * distanceToLight);
+                    else
+                        falloff *= LocalFogTransmission(distanceToLight, FogMedium);
                     float scale = reciprocalRange < 0.02f ? intensity : intensity * 0.15f;
                     float3 lightColor = ProjectedLightColors[i].rgb * (ProjectedLightColors[i].a * falloff) * scale;
                     Color += CalculatePBRLight(normalize(-ray + N * 0.20f), V, N, OriginalColor,
@@ -774,47 +780,33 @@ void _PSApplyHeadlights(inout float3 Color, in float3 OriginalColor, in VERTEX_O
 	shading *= step(0, dot(In.Normal_Light.xyz, -headlightToSurface));
 	shading *= saturate(HeadlightDirection.w / (1 - coneDot));
 	float distanceToLight = length(In.LightDir_Fog.xyz);
-	shading *= saturate(1 - distanceToLight * HeadlightRcpDistance) * exp2(-HeadlightFogExtinction * distanceToLight);
+	shading *= saturate(1 - distanceToLight * HeadlightRcpDistance) *
+        WorldFogTransmission(distanceToLight, FogMedium) * exp2(-HeadlightFogExtinction * distanceToLight);
 	shading *= HeadlightPosition.w;
 	Color += OriginalColor * HeadlightColor.rgb * HeadlightColor.a * shading;
 }
 
 // Applies distance fog to the pixel.
-#include "SunriseFog.fxh"
-
 float2 TwilightFog; // sunrise haze, sunset glow
-float4 MorningFogExtinction; // transition, route fog, near mist, distant fog
-float MorningMistStrength;
 
 void _PSApplyFog(inout float3 Color, in VERTEX_OUTPUT In)
 {
-    float3 fogColor = Fog.rgb;
+    float distanceM = max(length(In.RelPosition.xyz), 0.0001);
+    float daylight = saturate((LightVector_ZFar.y + 0.05) / 0.20);
+    float3 fogColor = FogMistColor(Fog.rgb, FogMedium.y, daylight);
     float fogWeight = In.LightDir_Fog.w;
     [branch]
-    if (TwilightFog.x + TwilightFog.y + MorningFogExtinction.x > 0.001)
+    if (FogMedium.y > 0.0)
+        fogWeight = 1.0 - WorldFogTransmission(distanceM, FogMedium);
+    [branch]
+    if (TwilightFog.x + TwilightFog.y > 0.001)
     {
-        float distanceM = max(length(In.RelPosition.xyz), 0.0001);
         float3 viewDirection = In.RelPosition.xyz / distanceM;
-        // Evaluate the warm haze per pixel to avoid a color seam on large terrain triangles.
-        fogWeight = (2.0 / (1.0 + exp(-2.0 * distanceM * Fog.a))) - 1.0;
-        [branch]
-        if (MorningFogExtinction.x > 0.001)
-        {
-            fogWeight = lerp(fogWeight, MorningFogOpacity(distanceM, MorningFogExtinction.yzw, MorningMistStrength),
-                MorningFogExtinction.x);
-            fogColor = MorningMistColor(fogColor, MorningMistStrength * MorningFogExtinction.x);
-        }
         float sunward = smoothstep(0.1, 0.98, dot(viewDirection, LightVector_ZFar.xyz));
         float lowSky = exp2(-max(0.0, viewDirection.y) * 3.0);
         fogColor = SunriseFogColor(fogColor, viewDirection, LightVector_ZFar.xyz, TwilightFog.x);
         fogColor = lerp(fogColor, float3(0.77, 0.43, 0.33),
             TwilightFog.y * (0.20 + 0.27 * sunward) * lowSky);
-    }
-    if (RainAtmosphere > 0.0f)
-    {
-        float mist = saturate(1.0f - exp(-length(In.RelPosition.xyz) * Fog.a * 0.85f));
-        float rainBlend = smoothstep(0.0f, 0.4f, RainAtmosphere) * (1.0f - MorningFogExtinction.x);
-        fogWeight = lerp(fogWeight, mist, rainBlend);
     }
     Color = lerp(Color, fogColor, fogWeight);
     if (LightningFlash > 0.0f)
@@ -830,8 +822,9 @@ void _PSApplyFog(inout float3 Color, in VERTEX_OUTPUT In)
         float3 atSurface = ray - cloud;
         float surface = 0.04f + 0.25f * (1 - smoothstep(0.10f, 1.50f, dot(atSurface, atSurface)));
         float night = 1 - smoothstep(-0.07f, 0.16f, LightVector_ZFar.y);
-        Color += LightningFlash * float3(0.65f, 0.79f, 1.0f) *
-            (lerp(0.53f, 0.38f, night) * mist * spread + Color * surface);
+        float cloudTransmission = LocalFogTransmission(length(separation) / LightningVolume.w, FogMedium);
+        Color += LightningFlash * LightningTint * cloudTransmission *
+            (lerp(0.61f, 0.52f, night) * mist * spread + Color * surface);
     }
 }
 
@@ -843,11 +836,11 @@ void _PSSceneryFade(inout float4 Color, in VERTEX_OUTPUT In)
 
 int CabRainPaneCount;
 float4x4 CabRainWorldToCab;
-float4 CabRainOrigins[4];
-float4 CabRainAxesU[4];
-float4 CabRainAxesV[4];
-float4 CabRainNormals[4];
-float4 CabRainEnabled[4];
+float4 CabRainOrigins[16];
+float4 CabRainAxesU[16];
+float4 CabRainAxesV[16];
+float4 CabRainNormals[16];
+float4 CabRainEnabled[16];
 float CabRainTime;
 float CabRainIntensity;
 float CabRainVisibilityStrength;
@@ -1110,7 +1103,11 @@ CabRainOptics EvaluateCabRain(inout float4 color, in VERTEX_OUTPUT In)
         shape = impacts.z > shape.z ? impacts : shape;
         // Wetness controls the number of occupied cells, not a second fading
         // layer over each lens. The first new drops stay visible behind a blade.
-        float beadCoverage = saturate(shape.w * smoothstep(0.002f, 0.018f, water.x) * 1.12f);
+        // Side and animated door glazing have a lateral normal in pane coordinates.
+        float3 paneNormal = CabRainNormals[i].xyz;
+        float sidePane = smoothstep(0.55f, 0.85f, abs(paneNormal.x));
+        float beadOpacity = lerp(1.40f, 2.40f, sidePane);
+        float beadCoverage = saturate(shape.w * smoothstep(0.002f, 0.018f, water.x) * beadOpacity);
         // The same water map governs drops and the continuous film. A freshly swept
         // patch remains clear while rain builds back up around it.
         float film = smoothstep(0.24f, 0.83f, water.x) * smoothstep(0.22f, 0.80f, exposed)
@@ -1125,7 +1122,7 @@ CabRainOptics EvaluateCabRain(inout float4 color, in VERTEX_OUTPUT In)
         coverage *= 1 - smoothstep(0.65f, 0.98f, color.a);
         if (coverage < 0.002f) continue;
         float3 slope = u * shape.x + v * shape.y;
-        float3 localOffset = -slope * lerp(0.0012f, 0.0036f, saturate(shape.z)) * opticalStrength;
+        float3 localOffset = -slope * lerp(0.0017f, 0.0052f, saturate(shape.z)) * opticalStrength;
         // Cab transforms are rigid: inverse rotation's transpose maps these
         // local directions to world directions, expressed here as matrix*vector.
         float3 worldOffset = mul((float3x3)CabRainWorldToCab, localOffset);
@@ -1136,14 +1133,13 @@ CabRainOptics EvaluateCabRain(inout float4 color, in VERTEX_OUTPUT In)
             float2 screenUV = projected.xy / max(projected.w, 0.0001f) * float2(0.5f, -0.5f) + 0.5f;
             float4 shifted = mul(mul(float4(worldPoint + worldOffset, 1), View), Projection);
             float2 refractedUV = shifted.xy / max(shifted.w, 0.0001f) * float2(0.5f, -0.5f) + 0.5f;
-            refractedUV = screenUV + clamp(refractedUV - screenUV, -0.008f, 0.008f);
+            refractedUV = screenUV + clamp(refractedUV - screenUV, -0.010f, 0.010f);
             refractedUV = clamp(refractedUV, CabRainSceneInvSize * 0.5f, 1 - CabRainSceneInvSize * 0.5f);
             float3 background = tex2Dlod(CabRainSceneSampler, float4(refractedUV, 0, 0)).rgb;
             if (film > 0.04f)
                 background = lerp(background, CabRainFilm(refractedUV, metres, film), film);
             // A curved water-air interface transmits the scene and catches a soft sky highlight.
             float3 eye = normalize(mul(-In.RelPosition.xyz, (float3x3)CabRainWorldToCab));
-            float3 paneNormal = CabRainNormals[i].xyz;
             paneNormal *= dot(paneNormal, eye) < 0 ? -1 : 1;
             float3 normal = normalize(paneNormal + slope);
             float fresnel = 0.0204f + 0.9796f * pow(1 - saturate(dot(normal, eye)), 5);
@@ -1153,10 +1149,17 @@ CabRainOptics EvaluateCabRain(inout float4 color, in VERTEX_OUTPUT In)
             float3 reflected = lerp(float3(0.025f, 0.031f, 0.046f), float3(0.76f, 0.82f, 0.88f), sky * daylight);
             float rim = smoothstep(0.25f, 0.95f, length(shape.xy));
             // The curved edge catches a narrow reflection from the upper sky.
-            float highlight = pow(saturate(worldReflection.y), 6) * rim;
-            float shininess = min(0.72f, fresnel * 1.28f + 0.16f * highlight);
-            result.Color = lerp(background * (1 - 0.19f * rim), reflected, shininess);
-            result.Color += float3(0.87f, 0.93f, 1.0f) * highlight * (0.08f + daylight * 0.19f);
+            float highlight = pow(saturate(worldReflection.y), 5) * rim;
+            float shininess = min(0.74f, fresnel * 1.32f + 0.22f * highlight);
+            // Droplet cores replace a little transmitted light with diffuse sky colour.
+            // Keep this within the bead mask so a stronger side drop never tints dry glass.
+            float3 diffuseReflection = lerp(float3(0.13f, 0.16f, 0.20f),
+                float3(0.52f, 0.58f, 0.64f), daylight);
+            float diffuseOpacity = lerp(0.055f, 0.24f, sidePane) * saturate(beadCoverage * 1.5f);
+            float rimContrast = lerp(0.28f, 0.38f, sidePane);
+            float3 transmission = lerp(background, diffuseReflection, diffuseOpacity);
+            result.Color = lerp(transmission * (1 - rimContrast * rim), reflected, shininess);
+            result.Color += float3(0.87f, 0.93f, 1.0f) * highlight * (0.12f + daylight * 0.24f);
         }
         else coverage = 0; // No capture: leave the glass unchanged.
 

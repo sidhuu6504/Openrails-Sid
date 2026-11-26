@@ -13,6 +13,8 @@ float SunViewportWeight;
 float SunStrength;
 float SunsetStrength;
 float Haze;
+float4 FogMedium;
+#include "SunriseFog.fxh"
 float4x4 InverseViewProjection;
 float3 SunDirection;
 float3 SunCameraPosition;
@@ -211,7 +213,7 @@ float IntegrateSunShaft(float3 ray, float eyeDepthLimit, float discVisibility)
         [branch]
         if (hasSunShadows && density > 0.001)
             density *= SunShadowVisibility(SunCameraPosition + ray * distanceAlongRay, distanceAlongRay * eyeDepthPerMetre);
-        integrated += density;
+        integrated += density * LocalFogTransmission(distanceAlongRay, FogMedium);
     }
     float fallbackVisibility = hasSunShadows ? 1.0 : lerp(1.0, discVisibility, SunViewportWeight);
     return (1.0 - exp2(-integrated * interval / (sampleCount * 21.0))) * fallbackVisibility;

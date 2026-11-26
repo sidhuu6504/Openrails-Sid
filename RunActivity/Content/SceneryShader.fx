@@ -36,8 +36,9 @@ texture  ShadowMapTexture2;
 texture  ShadowMapTexture3;
 float4   ShadowMapLimit;
 float4   ZBias_Lighting;  // x = z-bias, y = diffuse, z = specular, w = step(1, z)
-float4   Fog;  // rgb = color of fog; a = reciprocal of distance from camera, everything is
-			   // normal color; FogDepth = FogStart, i.e. FogEnd = 2 * FogStart.
+float4   Fog; // rgb = color of fog
+float4 FogMedium;
+#include "SunriseFog.fxh"
 float4   LightVector_ZFar;  // xyz = direction vector to sun (world), w = z-far distance
 float4   HeadlightPosition;     // xyz = position; w = lighting fading.
 float    HeadlightFogExtinction; // base-2 attenuation per metre
@@ -209,7 +210,7 @@ void _VSLightsAndShadows(uniform bool ShaderModel3, in float4 InPosition, inout 
 	Out.LightDir_Fog.xyz = mul(InPosition, World).xyz - HeadlightPosition.xyz;
 
 	// Fog fading
-	Out.LightDir_Fog.w = (2.0 / (1.0 + exp(length(Out.Position.xyz) * Fog.a * -2.0))) - 1.0;
+	Out.LightDir_Fog.w = 1.0 - WorldFogTransmission(length(Out.RelPosition.xyz), FogMedium);
 
 	// Absolute position for shadow mapping
 	if (ShaderModel3) {
@@ -430,6 +431,7 @@ float3 _PSGetOvercastColor(in float4 Color, in VERTEX_OUTPUT In)
 
 // Applies the lighting effect of the train's headlights, including
 // fade-in/fade-out animations.
+
 void _PSApplyHeadlights(inout float3 Color, in float3 OriginalColor, in VERTEX_OUTPUT In)
 {
 	float3 headlightToSurface = normalize(In.LightDir_Fog.xyz);

@@ -20,7 +20,7 @@ namespace Orts.Viewer3D
     public sealed class CabRain : IDisposable
     {
         const int Size = 96;
-        const int MaxPanes = 4;
+        const int MaxPanes = 16;
         readonly Pane[] panes;
         readonly PoseableShape shape;
         readonly float[] water;
@@ -76,6 +76,7 @@ namespace Orts.Viewer3D
         sealed class Pane
         {
             public string Texture;
+            public int Node;
             public Vector3 Origin, U, V, Normal;
             public Vector3 ProjectU, ProjectV;
             public float Width, Height, Tolerance;
@@ -130,8 +131,9 @@ namespace Orts.Viewer3D
         public static CabRain Load(PoseableShape shape, string shapePath)
         {
             var path = shapePath + ".rain.xml";
-            if (!File.Exists(path) && string.Equals(Path.GetFileName(shapePath), "KRG_WAP7Cab.s", StringComparison.OrdinalIgnoreCase))
-                path = Path.Combine(ORTS.Common.ApplicationInfo.ProcessDirectory, "Content", "KRG_WAP7Cab.s.rain.xml");
+            var packaged = Path.Combine(ORTS.Common.ApplicationInfo.ProcessDirectory, "Content", Path.GetFileName(path));
+            bool hasSidecar = File.Exists(path);
+            if (!hasSidecar) path = packaged;
             if (shape == null || !File.Exists(path)) return null;
             try
             {
@@ -142,17 +144,35 @@ namespace Orts.Viewer3D
                     if (root == null || root.Name != "CabRain" || (string)root.Attribute("version") != "1")
                         throw new FormatException("Expected CabRain version 1.");
                     var nodes = root.Elements("Pane").ToArray();
+                    // The original WAP-7 profile was also installed beside the model.
+                    // Extend that stock copy when its four windshield definitions match.
+                    if (hasSidecar && nodes.Length == 4 && File.Exists(packaged))
+                    {
+                        using var packagedReader = XmlReader.Create(packaged, settings);
+                        var stock = XDocument.Load(packagedReader).Root?.Elements("Pane").ToArray();
+                        if (stock != null && stock.Length > nodes.Length &&
+                            nodes.Zip(stock, (local, bundled) => XNode.DeepEquals(local, bundled)).All(matches => matches))
+                            nodes = stock;
+                    }
                     if (nodes.Length < 1 || nodes.Length > MaxPanes)
-                        throw new FormatException("Profiles must contain one to four panes.");
+                        throw new FormatException($"Profiles must contain one to {MaxPanes} panes.");
                     var panes = new List<Pane>();
                     foreach (var node in nodes)
                     {
                         var p = new Pane
                         {
-                            Texture = Required(node, "texture"),
+                            Texture = Path.GetFileNameWithoutExtension(Required(node, "texture")),
+                            Node = -1,
                             Origin = Vector(node, "origin"), U = Vector(node, "u"), V = Vector(node, "v"),
                             Tolerance = Number(node, "tolerance", 0.025f)
                         };
+                        if (node.Attribute("node") != null)
+                        {
+                            var name = Required(node, "node");
+                            p.Node = shape.SharedShape.MatrixNames.FindIndex(n =>
+                                string.Equals(n, name, StringComparison.OrdinalIgnoreCase));
+                            if (p.Node < 0) throw new FormatException("Unknown pane node: " + name);
+                        }
                         p.Width = p.U.Length(); p.Height = p.V.Length();
                         if (p.Width < 0.05f || p.Width > 10 || p.Height < 0.05f || p.Height > 10
                             || Math.Abs(Vector3.Dot(p.U / p.Width, p.V / p.Height)) > 0.01f
@@ -178,6 +198,7 @@ namespace Orts.Viewer3D
                         p.Blades = blades.ToArray();
                         panes.Add(p);
                     }
+                    Trace.TraceInformation("Cab rain enabled for {0} ({1} panes).", Path.GetFileName(shapePath), panes.Count);
                     return new CabRain(shape, panes.ToArray());
                 }
             }
@@ -328,7 +349,8 @@ namespace Orts.Viewer3D
         }
 
         /// <summary>Render-thread only. Bind before pass.Apply for each matching glass primitive.</summary>
-        public void Bind(Effect shader, GraphicsDevice device, string texturePath, Matrix cabWorld, Texture2D dropletAtlas)
+        public void Bind(Effect shader, GraphicsDevice device, string texturePath, Matrix cabWorld,
+            int primitiveNode, Matrix primitiveWorld, Texture2D dropletAtlas)
         {
             shader.Parameters["CabRainPaneCount"]?.SetValue(0);
             if (disposed || shader.Parameters["CabRainPaneCount"] == null) return;
@@ -343,10 +365,14 @@ namespace Orts.Viewer3D
                 return;
             }
             var texture = Path.GetFileNameWithoutExtension(texturePath ?? "");
+            bool nodeLocal = primitiveNode >= 0 && panes.Any(p => p.Node == primitiveNode &&
+                string.Equals(texture, p.Texture, StringComparison.OrdinalIgnoreCase));
             var any = false;
             for (var i = 0; i < panes.Length; i++)
             {
-                var matches = string.Equals(texture, Path.GetFileNameWithoutExtension(panes[i].Texture), StringComparison.OrdinalIgnoreCase);
+                var pane = panes[i];
+                var matches = pane.Node == (nodeLocal ? primitiveNode : -1) &&
+                    string.Equals(texture, pane.Texture, StringComparison.OrdinalIgnoreCase);
                 enabled[i] = new Vector4(matches ? 1 : 0, 0, 0, 0);
                 any |= matches;
             }
@@ -359,7 +385,8 @@ namespace Orts.Viewer3D
                 uploaded = null;
             }
             if (!ReferenceEquals(upload, uploaded)) { mask.SetData(upload.Pixels); uploaded = upload; }
-            shader.Parameters["CabRainWorldToCab"].SetValue(Matrix.Invert(cabWorld));
+            // Use the same animated transform as the glass mesh so the drops stay on the door.
+            shader.Parameters["CabRainWorldToCab"].SetValue(Matrix.Invert(nodeLocal ? primitiveWorld : cabWorld));
             shader.Parameters["CabRainOrigins"].SetValue(origins);
             shader.Parameters["CabRainAxesU"].SetValue(axesU);
             shader.Parameters["CabRainAxesV"].SetValue(axesV);

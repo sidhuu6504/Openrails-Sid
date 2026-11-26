@@ -611,7 +611,7 @@ namespace Orts.Viewer3D
 
             SceneryShader.SetLightVector_ZFar(sunDirection, Viewer.Settings.ViewingDistance);
             float visibility = frame.FogVisibilityM;
-            SceneryShader.SetHeadlightFog(visibility);
+            SceneryShader.SetHeadlightFog(frame.FogMedium.Y);
             UpdateSignalCastLights();
 
             if (SceneryShader.SupportsProjectedLights)
@@ -685,24 +685,31 @@ namespace Orts.Viewer3D
             // Even at maximum night fog, leave some contrast in the first few metres.
             float sceneFogDepth = MathHelper.Lerp(visibility, MathF.Max(visibility, 28f), 1f - daylight);
             SceneryShader.Overcast = overcast;
-            SceneryShader.Parameters["RainAtmosphere"]?.SetValue(frame.RainAtmosphere);
             var lightning = frame.Lightning;
             SceneryShader.Parameters["LightningFlash"]?.SetValue(lightning.Brightness);
             if (lightning.Brightness > 0f)
+            {
+                SceneryShader.Parameters["LightningTint"]?.SetValue(lightning.Tint);
                 SceneryShader.Parameters["LightningVolume"]?.SetValue(new Vector4(lightning.Origin, 1f / lightning.Radius));
+            }
             SkyShader.Overcast = overcast;
             var sunlight = frame.SunAtmosphere;
             float sunriseHaze = sunlight.Sunrise * MathHelper.SmoothStep(0.34f, 1f, sunlight.Haze / 0.55f);
             SceneryShader.Parameters["TwilightFog"]?.SetValue(new Vector2(
                 sunriseHaze, sunlight.Sunset));
-            SceneryShader.Parameters["MorningFogExtinction"]?.SetValue(frame.MorningFogExtinction);
-            float morningMist = frame.MorningFogExtinction.Z / FogWeather.PeakMorningMistExtinction;
-            SceneryShader.Parameters["MorningMistStrength"]?.SetValue(morningMist);
-            SkyShader.Parameters["MorningMistStrength"]?.SetValue(morningMist * frame.MorningFogExtinction.X);
+            SceneryShader.Parameters["FogMedium"]?.SetValue(frame.FogMedium);
+            float mistStrength = frame.FogMedium.Y;
+            // The sky uses the fully developed part of the same foreground mist.
+            SkyShader.Parameters["SkyMistOpacity"]?.SetValue(1f - MathF.Pow(2f, -0.52f * mistStrength));
+            ParticleEmitterShader.Parameters["FogMedium"]?.SetValue(frame.FogMedium);
             SkyShader.Parameters["Sunrise"]?.SetValue(new Vector2(sunriseHaze, sunlight.Sunrise));
             SceneryShader.SetFog(sceneFogDepth, ref fogColor);
             ParticleEmitterShader.SetFog(sceneFogDepth, ref fogColor);
-            SkyShader.SetFog(visibility, ref fogColor, 1f - daylight);
+            var fogRgb = fogColor.ToVector3();
+            float fogLightLevel = MathF.Min(1f, MathF.Max(fogRgb.X, MathF.Max(fogRgb.Y, fogRgb.Z)) / 0.80f);
+            var skyFogColor = new Color(Vector3.Lerp(fogRgb, new Vector3(0.87f, 0.88f, 0.89f) * fogLightLevel,
+                0.65f * MathHelper.Clamp(mistStrength, 0f, 1f) * daylight));
+            SkyShader.SetFog(visibility, ref skyFogColor, 1f - daylight);
             SceneryShader.ViewerPos = Viewer.Camera.XnaLocation(Viewer.Camera.CameraWorldLocation);
         }
     }
@@ -1076,7 +1083,9 @@ namespace Orts.Viewer3D
                     shader.SetShadowReceiver(item.ShadowOwner, (item.Flags & ShapeFlags.Train) != 0 && CastsShadow);
                     shader.Parameters["CabRainPaneCount"]?.SetValue(0);
                     if (item.RainDraw is CabRain.DrawState rain && GetBlending() && !graphicsDevice.DepthStencilState.DepthBufferWriteEnable)
-                        rain.Rain.Bind(shader, graphicsDevice, TexturePath, rain.CabWorld, Viewer.MaterialManager.GetCabDropAtlas(graphicsDevice));
+                        rain.Rain.Bind(shader, graphicsDevice, TexturePath, rain.CabWorld,
+                            (item.RenderPrimitive as ShapePrimitive)?.HierarchyIndex ?? -1, item.XNAMatrix,
+                            Viewer.MaterialManager.GetCabDropAtlas(graphicsDevice));
                     ShaderPasses.Current.Apply();
 
                     // SamplerStates can only be set after the ShaderPasses.Current.Apply().

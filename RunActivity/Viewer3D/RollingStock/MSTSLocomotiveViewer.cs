@@ -3433,11 +3433,7 @@ namespace Orts.Viewer3D.RollingStock
             {
                 var shapePath = car.CabView3D.ShapeFilePath;
                 TrainCarShape = new PoseableShape(viewer, shapePath + '\0' + Path.GetDirectoryName(shapePath), car.WorldPosition, ShapeFlags.ShadowCaster | ShapeFlags.Train | ShapeFlags.Interior);
-                var folder = Path.GetDirectoryName(car.WagFilePath);
-                if (string.Equals(Path.GetFileName(folder), "OpenRails", StringComparison.OrdinalIgnoreCase))
-                    folder = Path.GetDirectoryName(folder);
-                if (string.Equals(Path.GetFileName(folder), "KRG_WAP7", StringComparison.OrdinalIgnoreCase))
-                    Rain = CabRain.Load(TrainCarShape, shapePath);
+                Rain = CabRain.Load(TrainCarShape, shapePath);
                 locoViewer.ThreeDimentionCabRenderer = new CabRenderer(viewer, car, car.CabView3D.CVFFile);
             }
             else locoViewer.ThreeDimentionCabRenderer = locoViewer._CabRenderer;

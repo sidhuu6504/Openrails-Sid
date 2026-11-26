@@ -111,7 +111,7 @@ namespace Orts.Viewer3D
             medium = Parameters["Medium"];
         }
 
-        internal void Draw(List<FogLight> lights, float density, Matrix view, Matrix cameraProjection,
+        internal void Draw(List<FogLight> lights, Vector4 fogMedium, Matrix view, Matrix cameraProjection,
             Vector3 cameraPosition, float nearPlane)
         {
             // Prefer nearby lights, giving long beams enough weight to remain visible among smaller emitters.
@@ -130,8 +130,8 @@ namespace Orts.Viewer3D
 
             try
             {
-                float extinction = MathHelper.Lerp(0.0015f, 0.009f, density);
-                medium.SetValue(new Vector2(density, extinction));
+                medium.SetValue(new Vector3(MathHelper.Clamp(fogMedium.Y * 0.60f, 0f, 1f),
+                    fogMedium.X * 1.44f + fogMedium.Z, 0.52f * fogMedium.Y));
                 int count = Math.Min(lights.Count, MaxVisibleLights);
                 for (int i = 0; i < count; i++)
                 {

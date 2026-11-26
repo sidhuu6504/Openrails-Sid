@@ -311,9 +311,8 @@ namespace Orts.Viewer3D
         internal readonly List<LightViewer.ProjectedLight> PantographSparkLights = new List<LightViewer.ProjectedLight>();
         readonly List<FogLight> fogLights = new List<FogLight>();
         FogLightRenderer fogLightRenderer;
-        float fogLightDensity;
         float fogLightDaylight;
-        internal bool HasFogLightScattering => fogLightDensity > 0f;
+        internal bool HasFogLightScattering => FogMedium.Y > 0f;
 
         public bool IsScreenChanged { get; internal set; }
         ShadowMapMaterial ShadowMapMaterial;
@@ -327,7 +326,7 @@ namespace Orts.Viewer3D
         SharedMaterialManager lightningMaterials;
         internal SolarAtmosphere SunAtmosphere { get; private set; }
         internal float FogVisibilityM { get; private set; } = 10000f;
-        internal Vector4 MorningFogExtinction { get; private set; }
+        internal Vector4 FogMedium { get; private set; }
         Camera Camera;
         Vector3 CameraLocation;
         Vector3 XNACameraLocation;
@@ -405,7 +404,7 @@ namespace Orts.Viewer3D
             ActiveCabRain = null;
             PantographSparkLights.Clear();
             fogLights.Clear();
-            fogLightDensity = 0f;
+            FogMedium = Vector4.Zero;
             // Attempt to clean up unused materials over time (max 1 per RenderPrimitiveSequence).
             for (var i = 0; i < RenderItems.Length; i++)
             {
@@ -453,15 +452,19 @@ namespace Orts.Viewer3D
             var weather = viewer.Simulator.Weather;
             RainStrength = PrecipitationViewer.LiquidRainStrength(weather);
             FogVisibilityM = viewer.World.WeatherControl.GetSceneFogVisibility(visibility, ClockTime,
-                RainStrength, out float rainFogBlend, out Vector4 morningExtinction);
+                RainStrength, out float rainFogBlend);
             RainAtmosphere = RainStrength * rainFogBlend;
+            float daylight = MathHelper.Clamp((SolarDirection.Y + 0.05f) / 0.20f, 0f, 1f);
+            fogLightDaylight = MathHelper.SmoothStep(0f, 1f, daylight);
             OvercastFactor = viewer.Settings.UseMSTSEnv ? viewer.World.MSTSSky.mstsskyovercastFactor : weather.CloudCoverFactor;
             OvercastFactor = MathHelper.Lerp(OvercastFactor, 1f, RainStrength);
+            // Dense rain clouds cover the sky with an almost-black layer at night.
+            // Blend out that visual overcast through twilight while keeping the rain and fog.
+            float nightRain = (1f - fogLightDaylight) * MathHelper.SmoothStep(0f, 1f, RainStrength / 0.12f);
+            OvercastFactor = MathHelper.Lerp(OvercastFactor, 0f, nightRain);
             lightningMaterials = viewer.MaterialManager;
             Lightning = lightningMaterials.Lightning.Update(viewer.Simulator.GameTime, RainStrength, viewer.Camera);
-            fogLightDensity = FogWeather.DensityAtVisibility(FogVisibilityM);
-            fogLightDaylight = MathHelper.SmoothStep(0f, 1f, (SolarDirection.Y + 0.05f) / 0.20f);
-            MorningFogExtinction = morningExtinction;
+            FogMedium = FogWeather.Medium(FogVisibilityM, daylight);
             SunAtmosphere = new SolarAtmosphere(ClockTime, SolarDirection.Y, OvercastFactor, FogVisibilityM,
                 weather.PrecipitationIntensityPPSPM2);
             if (SunAtmosphere.SunStrength > 0.001f)
@@ -483,7 +486,26 @@ namespace Orts.Viewer3D
             shadowCameraTile = new Point(Camera.TileX, Camera.TileZ);
         }
 
-        internal void AddFogLight(FogLight light)
+        internal void AddSignalFogGlow(Vector3 position, Vector3 direction, float lensRadius, Vector4 color)
+        {
+            const float range = 900f;
+            float night = 1f - fogLightDaylight;
+            var toCamera = XNACameraLocation - position;
+            float distance = toCamera.Length();
+            if (night <= 0f || distance <= 0.01f || distance >= range)
+                return;
+
+            // The lens is directional, but its scattered halo spreads beyond the beam.
+            float front = MathHelper.SmoothStep(0f, 1f, Vector3.Dot(direction, toCamera / distance) / 0.65f);
+            float distant = MathHelper.SmoothStep(0f, 1f, (distance - 35f) / 440f);
+            float farFade = 1f - MathHelper.SmoothStep(0f, 1f, (distance - 650f) / (range - 650f));
+            float radius = MathHelper.Lerp(MathF.Max(0.38f, lensRadius * 2.1f), 2.15f, distant) *
+                MathHelper.Lerp(0.65f, 1.15f, MathHelper.Clamp(FogMedium.Y, 0f, 1f));
+            float strength = night * front * farFade * MathHelper.Lerp(0.36f, 0.25f, distant);
+            AddFogLight(FogLight.Halo(position, radius * 2f, color, strength), range);
+        }
+
+        internal void AddFogLight(FogLight light, float viewingDistance = 380f)
         {
             if (!HasFogLightScattering || light.Color.LengthSquared() <= 0.000001f)
                 return;
@@ -493,7 +515,7 @@ namespace Orts.Viewer3D
             var center = light.Position + light.Direction * halfLength;
             float radius = MathF.Max(halfLength + light.StartRadius,
                 MathF.Sqrt(halfLength * halfLength + light.EndRadius * light.EndRadius));
-            if (Camera.CanSee(new Vector3(center.X, center.Y, -center.Z), radius, 380f))
+            if (Camera.CanSee(new Vector3(center.X, center.Y, -center.Z), radius, viewingDistance))
                 fogLights.Add(light);
         }
 
@@ -857,7 +879,7 @@ namespace Orts.Viewer3D
             if (RenderSurfaceMaterial != null)
             {
                 PostProcessor ??= new PostProcessor(graphicsDevice);
-                PostProcessor.Prepare(RenderSurface, SolarDirection, XNACameraView, XNACameraProjection, SunAtmosphere);
+                PostProcessor.Prepare(RenderSurface, SolarDirection, XNACameraView, XNACameraProjection, SunAtmosphere, FogMedium);
                 bool sunShadowsAvailable = Game.Settings.DynamicShadows && RenderProcess.ShadowMapCount > 0 && ShadowMapMaterial != null;
                 PostProcessor.SetSunOcclusion(XNACameraLocation, XNASunShaftFoot, XNACameraView, sunShadowsAvailable ? ShadowMap : null,
                     sampledShadowProjections, RenderProcess.ShadowMapLimit);
@@ -980,7 +1002,7 @@ namespace Orts.Viewer3D
                 if (i == (int)RenderPrimitiveSequence.InteriorOpaque)
                     CaptureCabRainScene(graphicsDevice);
                 if (i == (int)RenderPrimitiveSequence.Lights && HasFogLightScattering && fogLights.Count > 0)
-                    fogLightRenderer.Draw(fogLights, fogLightDensity, XNACameraView, XNACameraProjection,
+                    fogLightRenderer.Draw(fogLights, FogMedium, XNACameraView, XNACameraProjection,
                         XNACameraLocation, Camera.NearPlane);
                 if (logging) Console.WriteLine("    {0} {{", (RenderPrimitiveSequence)i);
                 var sequence = RenderItems[i];

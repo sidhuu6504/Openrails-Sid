@@ -91,7 +91,7 @@ namespace Orts.Viewer3D
             }
         }
 
-        internal void Prepare(RenderTarget2D scene, Vector3 sun, Matrix view, Matrix projection, SolarAtmosphere atmosphere)
+        internal void Prepare(RenderTarget2D scene, Vector3 sun, Matrix view, Matrix projection, SolarAtmosphere atmosphere, Vector4 fogMedium)
         {
             drawsSun = usesSceneMask = false;
             if (!IsReady) return;
@@ -132,6 +132,7 @@ namespace Orts.Viewer3D
             parameters["SunStrength"].SetValue(drawsSun ? sunStrength : 0f);
             parameters["SunsetStrength"].SetValue(sunset);
             parameters["Haze"].SetValue(Math.Max(atmosphere.Haze, atmosphere.Sunrise * 0.12f));
+            parameters["FogMedium"]?.SetValue(fogMedium);
         }
 
         internal void SetSunOcclusion(Vector3 cameraPosition, Vector3 shaftFoot, Matrix view, Texture2D[] maps, Matrix[] transforms, float[] limits)
