@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2012, 2013 by the Open Rails project.
+// COPYRIGHT 2012, 2013 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -98,8 +98,11 @@ namespace Orts.Viewer3D
             Terrain.Load(); if (Viewer.LoaderProcess.CancellationToken.IsCancellationRequested) return;
             Scenery.Load(); if (Viewer.LoaderProcess.CancellationToken.IsCancellationRequested) return;
             Trains.Load(); if (Viewer.LoaderProcess.CancellationToken.IsCancellationRequested) return;
-            RoadCars.Load(); if (Viewer.LoaderProcess.CancellationToken.IsCancellationRequested) return;
-            Containers.Load(); if (Viewer.LoaderProcess.CancellationToken.IsCancellationRequested) return;
+            if (Viewer.RouteLightPreview == null)
+            {
+                RoadCars.Load(); if (Viewer.LoaderProcess.CancellationToken.IsCancellationRequested) return;
+                Containers.Load(); if (Viewer.LoaderProcess.CancellationToken.IsCancellationRequested) return;
+            }
             if (TileX != VisibleTileX || TileZ != VisibleTileZ)
             {
                 TileX = VisibleTileX;
@@ -187,7 +190,7 @@ namespace Orts.Viewer3D
                 // Flag as done, so the next load prep (every 250ms) can trigger us again.
                 PerformanceTune = false;
             }
-            WeatherControl.Update(elapsedTime);
+            if (Viewer.RouteLightPreview == null) WeatherControl.Update(elapsedTime);
             Scenery.Update(elapsedTime);
         }
 
@@ -197,8 +200,11 @@ namespace Orts.Viewer3D
             Terrain.LoadPrep();
             Scenery.LoadPrep();
             Trains.LoadPrep();
-            RoadCars.LoadPrep();
-            Containers.LoadPrep();
+            if (Viewer.RouteLightPreview == null)
+            {
+                RoadCars.LoadPrep();
+                Containers.LoadPrep();
+            }
             VisibleTileX = Viewer.Camera.TileX;
             VisibleTileZ = Viewer.Camera.TileZ;
             PerformanceTune = Viewer.Settings.PerformanceTuner;
@@ -211,12 +217,15 @@ namespace Orts.Viewer3D
                 MSTSSky.PrepareFrame(frame, elapsedTime);
             else
                 Sky.PrepareFrame(frame, elapsedTime);
-            Precipitation.PrepareFrame(frame, elapsedTime);
+            if (Viewer.RouteLightPreview == null || Viewer.RouteLightPreview.HasPrecipitation) Precipitation.PrepareFrame(frame, elapsedTime);
             Terrain.PrepareFrame(frame, elapsedTime);
             Scenery.PrepareFrame(frame, elapsedTime);
             Trains.PrepareFrame(frame, elapsedTime);
-            Containers.PrepareFrame(frame, elapsedTime);
-            RoadCars.PrepareFrame(frame, elapsedTime);
+            if (Viewer.RouteLightPreview == null)
+            {
+                Containers.PrepareFrame(frame, elapsedTime);
+                RoadCars.PrepareFrame(frame, elapsedTime);
+            }
         }
     }
 }

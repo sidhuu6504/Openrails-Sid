@@ -11,6 +11,7 @@ sampler2D SceneGeometrySampler : register(s4) = sampler_state { Texture = <Scene
 float4x4 ReflectionProjection;
 float4x4 ReflectionInverseProjection;
 float ReflectionStrength;
+float2 RouteSceneBlur;
 float SceneEdgeAA;
 float2 PixelSize;
 float2 SunScreenPos;
@@ -405,7 +406,7 @@ float4 PS_ResolveReflection(VertexShaderOutput input) : COLOR0
     float4 receiver = tex2Dlod(SceneGeometrySampler, float4(uv, 0, 0));
     [branch] if (receiver.z <= 0 || abs(receiver.w) < 0.004f) return 0;
 
-    float2 offset = PixelSize * (receiver.w < 0 ? 5.0f : 3.0f);
+    float2 offset = PixelSize * (receiver.w < 0 ? 5.0f * RouteSceneBlur.y : 3.0f * RouteSceneBlur.x);
     float4 result = tex2D(SpriteTextureSampler, uv) * 2;
     float total = 2;
     const float2 directions[4] = { float2(-1, 0), float2(1, 0), float2(0, -1), float2(0, 1) };

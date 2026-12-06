@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2013, 2014 by the Open Rails project.
+// COPYRIGHT 2013, 2014 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -112,7 +112,7 @@ namespace Orts.Viewer3D.Processes
         {
             // At this point, GraphicsDevice is initialized and set up.
             HostProcess.Start();
-            WebServerProcess.Start();
+            if (!Program.RouteLightEditing) WebServerProcess.Start();
             SoundProcess.Start();
             LoaderProcess.Start();
             UpdaterProcess.Start();

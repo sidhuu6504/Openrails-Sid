@@ -254,6 +254,14 @@ namespace Orts.Viewer3D
         internal readonly RenderFrame.WaterReflectionCapture RiverReflection = new RenderFrame.WaterReflectionCapture();
         internal readonly RenderFrame.WaterReflectionCapture PuddleReflection = new RenderFrame.WaterReflectionCapture();
         readonly Viewer Viewer;
+        RouteLightRenderer routeLights;
+
+        internal RouteLightFile RouteAppearance { get; private set; }
+        internal void ReloadRouteLights(RouteLightFile file, bool logLoad = true)
+        {
+            routeLights = new RouteLightRenderer(file, Viewer.Tiles, logLoad);
+            RouteAppearance = file;
+        }
         IDictionary<(string, string, int, float, Effect), Material> Materials = new Dictionary<(string, string, int, float, Effect), Material>();
         IDictionary<(string, string, int, float, Effect), bool> MaterialMarks = new Dictionary<(string, string, int, float, Effect), bool>();
 
@@ -300,6 +308,14 @@ namespace Orts.Viewer3D
             PopupWindowShader = new PopupWindowShader(viewer, viewer.RenderProcess.GraphicsDevice);
             PrecipitationShader = new PrecipitationShader(viewer.RenderProcess.GraphicsDevice);
             SceneryShader = new SceneryShader(viewer.RenderProcess.GraphicsDevice);
+            if (!Program.RouteLightEditing)
+            {
+                try { ReloadRouteLights(PlatformRouteLights.Load(viewer.Simulator)); }
+                catch (Exception error) when (error is InvalidDataException || error is IOException || error is UnauthorizedAccessException || error is InvalidOperationException)
+                {
+                    Trace.TraceWarning("Route lights could not be loaded: {0}", error.Message);
+                }
+            }
             CabInteriorLights = new CabInteriorLightShader(viewer.RenderProcess.GraphicsDevice);
             var microtexPath = viewer.Simulator.RoutePath + @"\TERRTEX\microtex";
             try
@@ -633,6 +649,7 @@ namespace Orts.Viewer3D
             SceneryShader.SetWetWeather(new Vector4(frame.RainStrength, (float)(Viewer.RealTime % 3600.0),
                 (Viewer.Camera.TileX & 15) * 2048, -(Viewer.Camera.TileZ & 15) * 2048));
             UpdateSignalCastLights();
+            if (routeLights != null) frame.ApplyRouteLights(routeLights, SceneryShader, sunDirection.Y);
 
             if (SceneryShader.SupportsProjectedLights)
             {
@@ -1253,6 +1270,7 @@ namespace Orts.Viewer3D
             Normal,
             Forest,
             Blocker,
+            RoutePick,
         }
 
         public ShadowMapMaterial(Viewer viewer)
@@ -1303,10 +1321,11 @@ namespace Orts.Viewer3D
                     var isWire = (item.Flags & ShapeFlags.Wire) != 0;
                     var doubleSided = isWire || item.Material is SceneryMaterial scenery && scenery.DoubleSidedShadow;
                     graphicsDevice.RasterizerState = currentMode == Mode.Blocker ? RasterizerState.CullClockwise :
-                        doubleSided || currentMode == Mode.Forest ? RasterizerState.CullNone : RasterizerState.CullCounterClockwise;
+                        doubleSided || currentMode == Mode.Forest || currentMode == Mode.RoutePick ? RasterizerState.CullNone : RasterizerState.CullCounterClockwise;
                     var shadowTexture = item.Material.GetShadowTexture();
                     shader.SetData(ref wvp, shadowTexture);
                     float alphaCutoff = item.Material is SceneryMaterial surface ? surface.ShadowAlphaCutoff : 0.5f;
+                    if (currentMode == Mode.RoutePick && shadowTexture == null) alphaCutoff = 0;
                     shader.SetCaster(item.ShadowOwner, isWire ? wireExpansion : 0f, useOwners, alphaCutoff);
                     // These concrete primitives bind the shared identity instance matrix.
                     var primitiveType = item.RenderPrimitive.GetType();

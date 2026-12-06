@@ -101,8 +101,44 @@ namespace Orts.Viewer3D
             platformPuddlesEnabled?.SetValue(puddles ? 1f : 0f);
             wetReflectionStrength?.SetValue(strength);
         }
+        internal void SetRouteWetSurfaces(RouteLightFile file)
+        {
+            Parameters["RoutePlatformWet"]?.SetValue(file?.PlatformWet?.Values ?? Vector3.One);
+            Parameters["RouteTrainWet"]?.SetValue(file?.TrainWet?.Values ?? Vector3.One);
+            Parameters["RouteTerrainWet"]?.SetValue(file?.TerrainWet?.Values ?? Vector3.One);
+        }
+
         internal void SetWetSurface(float kind) => wetSurfaceKind?.SetValue(kind);
         internal void SetWetWeather(Vector4 weather) => wetWeather?.SetValue(weather);
+
+        readonly EffectParameter routeLightCount;
+        readonly EffectParameter routeLightPositions;
+        readonly EffectParameter routeLightDirections;
+        readonly EffectParameter routeLightColors;
+        internal bool SupportsRouteLights => RouteLightCapacity > 0;
+        internal int RouteLightCapacity => Math.Min(routeLightPositions?.Elements.Count ?? 0, RouteLightRenderer.MaxLights);
+
+        internal void SetRouteLights(int count, Vector4[] positions, Vector4[] directions, Vector4[] colors)
+        {
+            routeLightCount.SetValue(count);
+            if (count == 0) return;
+            if (RouteLightCapacity == positions.Length)
+            {
+                routeLightPositions.SetValue(positions);
+                routeLightDirections.SetValue(directions);
+                routeLightColors.SetValue(colors);
+            }
+            else
+            {
+                // Older compiled effects have fewer slots. Fill only the entries they expose.
+                for (int i = 0; i < count; i++)
+                {
+                    routeLightPositions.Elements[i].SetValue(positions[i]);
+                    routeLightDirections.Elements[i].SetValue(directions[i]);
+                    routeLightColors.Elements[i].SetValue(colors[i]);
+                }
+            }
+        }
 
         readonly EffectParameter signalCastLightCount;
         readonly EffectParameter signalCastLightPositions;
@@ -355,6 +391,10 @@ namespace Orts.Viewer3D
             wetReflectionTexelSize = Parameters["WetReflectionTexelSize"];
             platformPuddlesEnabled = Parameters["PlatformPuddlesEnabled"];
             wetReflectionStrength = Parameters["WetReflectionStrength"];
+            routeLightCount = Parameters["RouteLightCount"];
+            routeLightPositions = Parameters["RouteLightPositions"];
+            routeLightDirections = Parameters["RouteLightDirections"];
+            routeLightColors = Parameters["RouteLightColors"];
             signalCastLightCount = Parameters["SignalCastLightCount"];
             signalCastLightPositions = Parameters["SignalCastLightPositions"];
             signalCastLightDirections = Parameters["SignalCastLightDirections"];

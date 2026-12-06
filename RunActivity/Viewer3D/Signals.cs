@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
+// COPYRIGHT 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -387,7 +387,8 @@ namespace Orts.Viewer3D
                 while (CumulativeTime > SignalTypeData.FlashTimeTotal)
                     CumulativeTime -= SignalTypeData.FlashTimeTotal;
 
-                if (DisplayState < 0 || !SignalTypeData.DrawAspects.ContainsKey(DisplayState))
+                bool editor = Viewer.RouteLightPreview != null;
+                if (!editor && (DisplayState < 0 || !SignalTypeData.DrawAspects.ContainsKey(DisplayState)))
                     return;
 
                 if (SignalTypeData.Semaphore)
@@ -404,9 +405,15 @@ namespace Orts.Viewer3D
                 {
                     SignalLightState state = lightStates[i];
                     bool semaphoreDark = SemaphorePos != SemaphoreTarget && SignalTypeData.LightsSemaphoreChange[i];
-                    bool constantDark = !SignalTypeData.DrawAspects[DisplayState].DrawLights[i];
-                    bool flashingDark = SignalTypeData.DrawAspects[DisplayState].FlashLights[i] && (CumulativeTime > SignalTypeData.FlashTimeOn);
-                    state.UpdateIntensity(semaphoreDark || constantDark || flashingDark ? 0 : 1, elapsedTime);
+                    bool constantDark = !editor && !SignalTypeData.DrawAspects[DisplayState].DrawLights[i];
+                    bool flashingDark = !editor && SignalTypeData.DrawAspects[DisplayState].FlashLights[i] && (CumulativeTime > SignalTypeData.FlashTimeOn);
+                    state.UpdateIntensity(!editor && (semaphoreDark || constantDark || flashingDark) ? 0 : 1, elapsedTime);
+                    var lensColor = SignalTypeData.Lights[i].CastColor;
+                    bool white = MathF.Min(lensColor.X, MathF.Min(lensColor.Y, lensColor.Z)) >
+                        MathF.Max(lensColor.X, MathF.Max(lensColor.Y, lensColor.Z)) * 0.58f;
+                    var appearance = Viewer.MaterialManager.RouteAppearance;
+                    var profile = white ? appearance?.WhiteSignals : appearance?.MainSignals;
+                    state.Multiplier = Math.Clamp(profile?.Intensity ?? 1f, 0f, 2f);
                     if (!state.IsIlluminated())
                         continue;
 
@@ -424,6 +431,8 @@ namespace Orts.Viewer3D
                         Matrix.Multiply(ref xnaMatrix, ref SignalShape.XNAMatrices[MatrixIndex], out xnaMatrix);
                     }
                     Matrix.Multiply(ref xnaMatrix, ref xnaTileTranslation, out xnaMatrix);
+
+                    if (editor) frame.EditorSignalLenses.Add((xnaMatrix.Translation, white));
 
                     var castColor = slp.CastColor;
                     castColor.W *= state.GetIntensity();
@@ -443,13 +452,14 @@ namespace Orts.Viewer3D
                         });
                     }
 
-                    if (!SignalTypeData.DayLight && isDay && !isPoorVisibility)
+                    if (!editor && !SignalTypeData.DayLight && isDay && !isPoorVisibility)
                         continue;
 
                     if (frame.HasFogLightScattering && lensDirection.LengthSquared() > 0.000001f)
                     {
                         var lensPosition = Vector3.Transform(new Vector3(0, 0, 0.015f), xnaMatrix);
                         lensDirection.Normalize();
+                        castColor.W *= Math.Clamp(profile?.Fog ?? 1f, 0f, 3f);
                         frame.AddFogLight(FogLight.Beam(FogBeamKind.Signal, lensPosition, lensDirection, 3.2f, 0.27f,
                             slp.Radius, castColor, 0.65f));
                         if (Viewer.Settings.SignalLightGlow)
@@ -712,6 +722,7 @@ namespace Orts.Viewer3D
     {
         private readonly float onOffTime;
         private float intensity = 0;
+        public float Multiplier { get; set; } = 1f;
         private bool firstUpdate = true;
 
         public SignalLightState(float onOffTime)
@@ -721,7 +732,7 @@ namespace Orts.Viewer3D
 
         public float GetIntensity()
         {
-            return intensity;
+            return intensity * Multiplier;
         }
 
         public void UpdateIntensity(float target, ElapsedTime et)

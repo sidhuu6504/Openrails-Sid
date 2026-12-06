@@ -54,6 +54,11 @@ float4   HeadlightColor;        // rgba = color
 #define MAX_PROJECTED_LIGHTS 128
 // Signal illumination has its own budget and controls; the 128 loco slots are unchanged.
 #define MAX_SIGNAL_CAST_LIGHTS 32
+#define MAX_ROUTE_LIGHTS 24
+int RouteLightCount;
+float4 RouteLightPositions[MAX_ROUTE_LIGHTS]; // xyz position, w inverse radius
+float4 RouteLightDirections[MAX_ROUTE_LIGHTS]; // xyz direction, w cone cosine (-1 for point)
+float4 RouteLightColors[MAX_ROUTE_LIGHTS]; // rgb colour, w intensity
 
 int SignalCastLightCount;
 int SignalCastReceiver; // 0 scenery, 1 signal housing, 2 passenger coach
@@ -71,6 +76,9 @@ float3 LightningTint;
 float WetSurfaceKind;
 float PlatformPuddlesEnabled;
 float WetReflectionStrength;
+float3 RoutePlatformWet;
+float3 RouteTrainWet;
+float3 RouteTerrainWet;
 float2 WetReflectionTexelSize;
 float SceneReflectionGeometryEnabled;
 float4 WetWeather; // rain, time, route tile origin in XZ
@@ -687,6 +695,35 @@ float3 CalculatePBRLight(float3 L, float3 V, float3 N, float3 albedo, float roug
 // Forward/downward lamp beam. Analytic hood cutoff, not mesh shadow-map occlusion.
 #include "SunriseFog.fxh"
 
+void _PSApplyRouteLights(inout float3 color, in float3 albedo, in VERTEX_OUTPUT input)
+{
+    if (RouteLightCount == 0) return;
+    // Match the renderer's 550 m range at the lit surface, even when the lamp is off screen.
+    float distanceSquared = dot(input.RelPosition.xyz, input.RelPosition.xyz);
+    float visibility = 1 - smoothstep(525.0f * 525.0f, 550.0f * 550.0f, distanceSquared);
+    if (visibility <= 0) return;
+    float3 position = input.RelPosition.xyz + ViewerPos;
+    float3 normal = normalize(input.Normal_Light.xyz);
+    float3 illumination = 0;
+    [loop]
+    for (int i = 0; i < min(RouteLightCount, MAX_ROUTE_LIGHTS); i++)
+    {
+        float3 delta = position - RouteLightPositions[i].xyz;
+        float inverseRadius = RouteLightPositions[i].w;
+        float lampDistanceSquared = dot(delta, delta);
+        if (lampDistanceSquared * inverseRadius * inverseRadius >= 1) continue;
+        float distance = sqrt(lampDistanceSquared);
+        float range = distance * inverseRadius;
+        float3 ray = delta / max(distance, 0.001f);
+        float coneCosine = RouteLightDirections[i].w;
+        float cone = coneCosine < 0 ? 1 : smoothstep(coneCosine,
+            lerp(coneCosine, 1, 0.35f), dot(ray, RouteLightDirections[i].xyz));
+        float facing = saturate(dot(normal, -ray));
+        float falloff = 1 - range;
+        illumination += RouteLightColors[i].rgb * (RouteLightColors[i].w * cone * facing * falloff * falloff);
+    }
+    color += albedo * illumination * visibility;
+}
 
 void _PSApplySignalCastLights(inout float3 Color, in float3 OriginalColor, in VERTEX_OUTPUT In)
 {
@@ -1314,7 +1351,7 @@ void _PSApplyWetSurface(inout float3 color, in VERTEX_OUTPUT input)
     bool platform = WetSurfaceKind > 4.5f;
     bool train = WetSurfaceKind < 1.5f;
     bool track = WetSurfaceKind > 1.5f && WetSurfaceKind < 2.5f;
-    const float3 profile = float3(1, 1, 1);
+    float3 profile = platform ? RoutePlatformWet : train ? RouteTrainWet : RouteTerrainWet;
     float reflectionStrength = WetReflectionStrength * profile.y;
     rain = saturate(rain * profile.z);
     float3 world = input.RelPosition.xyz + ViewerPos;
@@ -1440,6 +1477,7 @@ float4 PSImage(uniform bool ShaderModel3, uniform bool ClampTexCoords, in VERTEX
 	// Headlights effect use original Color.
 	_PSApplyHeadlights(litColor, Color.rgb, In, .8f, 8.0f);
 	_PSApplySignalCastLights(litColor, Color.rgb, In);
+	_PSApplyRouteLights(litColor, Color.rgb, In);
 	// And fogging is last.
 	_PSApplyFog(litColor, In);
 	if (ShaderModel3) _PSSceneryFade(Color, In);
@@ -1477,6 +1515,7 @@ float4 PSVegetation(uniform bool ShaderModel3, in VERTEX_OUTPUT In) : COLOR0
 	// Headlights effect use original Color.
 	_PSApplyHeadlights(litColor, Color.rgb, In, .85f, 10.0f);
 	_PSApplySignalCastLights(litColor, Color.rgb, In);
+	_PSApplyRouteLights(litColor, Color.rgb, In);
 	// And fogging is last.
 	_PSApplyFog(litColor, In);
 	_PSSceneryFade(Color, In);
@@ -1513,6 +1552,7 @@ float4 PSTerrain(uniform bool ShaderModel3, in VERTEX_OUTPUT In) : COLOR0
 	// Headlights effect use original Color.
 	_PSApplyHeadlights(litColor, Color.rgb, In, .9f, 14.0f);
 	_PSApplySignalCastLights(litColor, Color.rgb, In);
+	_PSApplyRouteLights(litColor, Color.rgb, In);
 	// And fogging is last.
 	_PSApplyFog(litColor, In);
 	_PSSceneryFade(Color, In);
@@ -1550,6 +1590,7 @@ float4 PSDarkShade(in VERTEX_OUTPUT In) : COLOR0
 	// Headlights effect use original Color.
 	_PSApplyHeadlights(litColor, Color.rgb, In, .8f, 8.0f);
 	_PSApplySignalCastLights(litColor, Color.rgb, In);
+	_PSApplyRouteLights(litColor, Color.rgb, In);
 	// And fogging is last.
 	_PSApplyFog(litColor, In);
 	_PSSceneryFade(Color, In);
@@ -1576,6 +1617,7 @@ float4 PSHalfBright(in VERTEX_OUTPUT In) : COLOR0
 	// Headlights effect use original Color.
 	_PSApplyHeadlights(litColor, Color.rgb, In, .8f, 8.0f);
 	_PSApplySignalCastLights(litColor, Color.rgb, In);
+	_PSApplyRouteLights(litColor, Color.rgb, In);
 	// And fogging is last.
 	_PSApplyFog(litColor, In);
 	_PSSceneryFade(Color, In);
@@ -1598,6 +1640,7 @@ float4 PSFullBright(in VERTEX_OUTPUT In) : COLOR0
     // Headlights effect use original Color.
 	_PSApplyHeadlights(litColor, Color.rgb, In, .8f, 8.0f);
 	_PSApplySignalCastLights(litColor, Color.rgb, In);
+	_PSApplyRouteLights(litColor, Color.rgb, In);
 	// And fogging is last.
 	_PSApplyFog(litColor, In);
 	_PSSceneryFade(Color, In);
@@ -1647,7 +1690,7 @@ SceneReflectionOutput WriteSceneReflection(float4 color, VERTEX_OUTPUT input)
         {
             // Dry materials, underframes and distant surfaces only contribute hit depth.
             float exposure = smoothstep(-0.62f, 0.04f, normalize(input.Normal_Light.xyz).y);
-            const float3 profile = float3(1, 1, 1);
+            float3 profile = WetSurfaceKind > 4.5f ? RoutePlatformWet : WetSurfaceKind < 1.5f ? RouteTrainWet : RouteTerrainWet;
             float wetness = saturate(smoothstep(0.01f, 0.45f, WetWeather.x) * profile.z) * profile.y;
             float fresnel = pow(1 - saturate(dot(normal, normalize(-position))), 3);
             bool weakSurface = (WetSurfaceKind > 1.5f && WetSurfaceKind < 2.5f) ||

@@ -87,7 +87,9 @@ namespace Orts.Viewer3D.Processes
             Profiler.SetThread();
             Game.SetThreadLanguage();
 
-            Game.Window.Title = "Open Rails";
+            Game.Window.Title = Program.RouteLightEditing
+                ? "Route Light Editor"
+                : "Open Rails";
             GraphicsDeviceManager = new GraphicsDeviceManager(game);
 
             var windowSizeParts = Game.Settings.WindowSize.Split(new[] { 'x' }, 2);
@@ -375,7 +377,7 @@ namespace Orts.Viewer3D.Processes
             {
                 fpsLog?.Dispose();
                 fpsLogViewer = viewer;
-                fpsLog = viewer != null ? new FpsSessionLog(viewer) : null;
+                fpsLog = viewer != null && viewer.RouteLightPreview == null ? new FpsSessionLog(viewer) : null;
             }
             fpsLog?.Record(now, now - drawStarted, updateWaitTicks, completedUpdate,
                 CurrentFrame, GraphicsDevice.Metrics, Game.IsActive, !Game.LoaderProcess.Finished, DisplaySize);

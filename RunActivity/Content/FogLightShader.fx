@@ -72,6 +72,38 @@ float4 HeadlightPS(FogVertex input) : COLOR0
     return ShadeFog(input.ViewPosition, input.SliceThickness, LightPosition, LightDirection, LightShape, LightColor, true);
 }
 
+struct BatchFogVertex
+{
+    float4 Position : SV_POSITION;
+    float3 ViewPosition : TEXCOORD0;
+    float SliceThickness : TEXCOORD1;
+    float3 LightPosition : TEXCOORD2;
+    float3 LightDirection : TEXCOORD3;
+    float4 LightShape : TEXCOORD4;
+    float3 LightColor : TEXCOORD5;
+};
+
+BatchFogVertex BatchVS(float3 position : POSITION0, float thickness : TEXCOORD0,
+    float3 lightPosition : TEXCOORD1, float3 lightDirection : TEXCOORD2,
+    float4 lightShape : TEXCOORD3, float3 lightColor : TEXCOORD4)
+{
+    BatchFogVertex output;
+    output.Position = mul(float4(position, 1), Projection);
+    output.ViewPosition = position;
+    output.SliceThickness = thickness;
+    output.LightPosition = lightPosition;
+    output.LightDirection = lightDirection;
+    output.LightShape = lightShape;
+    output.LightColor = lightColor;
+    return output;
+}
+
+float4 BatchPS(BatchFogVertex input) : COLOR0
+{
+    return ShadeFog(input.ViewPosition, input.SliceThickness, input.LightPosition,
+        input.LightDirection, input.LightShape, input.LightColor, false);
+}
+
 technique FogLight
 {
     pass P0
@@ -87,6 +119,15 @@ technique HeadlightFog
     {
         VertexShader = compile vs_4_0_level_9_1 VS();
         PixelShader = compile ps_4_0_level_9_1 HeadlightPS();
+    }
+}
+
+technique RouteFogBatch
+{
+    pass P0
+    {
+        VertexShader = compile vs_4_0_level_9_1 BatchVS();
+        PixelShader = compile ps_4_0_level_9_1 BatchPS();
     }
 }
 

@@ -24,9 +24,11 @@ namespace Orts.Viewer3D
         internal float EndRadius => StartRadius + RadiusGrowth;
         readonly bool hasMatchedLens;
         internal readonly bool IsHeadlight;
+        internal readonly bool IsRouteLamp;
+        internal readonly bool IsDistantRouteLamp;
 
         FogLight(Vector3 position, Vector3 direction, float length, float startRadius, float radiusGrowth, Vector3 color,
-            bool hasMatchedLens = false, bool isHeadlight = false)
+            bool hasMatchedLens = false, bool isRouteLamp = false, bool isDistantRouteLamp = false, bool isHeadlight = false)
         {
             Position = position;
             Direction = direction;
@@ -35,6 +37,8 @@ namespace Orts.Viewer3D
             RadiusGrowth = radiusGrowth;
             Color = color;
             this.hasMatchedLens = hasMatchedLens;
+            IsRouteLamp = isRouteLamp;
+            IsDistantRouteLamp = isDistantRouteLamp;
             IsHeadlight = isHeadlight;
         }
 
@@ -63,18 +67,40 @@ namespace Orts.Viewer3D
                 ScatteringColor(color, isHeadlight ? strength * 0.62f : strength), isHeadlight: isHeadlight);
         }
 
+        internal static FogLight RouteLamp(RouteLight light, Vector3 position, Vector3 direction, float length, float intensity, bool lowDetail = false)
+        {
+            Vector3 color = light.Color.ToVector3() * (intensity * light.FogScattering);
+            float radius = light.FogRadius > 0 ? light.FogRadius : RouteLight.MaxFogRadius;
+            if (!light.Spot)
+            {
+                return new FogLight(position, direction, 0f, radius, 0f, color * 0.20f, isRouteLamp: true, isDistantRouteLamp: lowDetail);
+            }
+
+            float startRadius = MathF.Min(0.28f, light.Radius * 0.12f);
+            float angle = light.FogAngle > 0 ? light.FogAngle : RouteLight.MaxFogAngle;
+            float slope = MathF.Tan(MathHelper.ToRadians(angle * 0.5f));
+            float growth = MathF.Min(length * slope, radius - startRadius);
+            return new FogLight(position, direction, length, startRadius, growth, color * 0.45f, isRouteLamp: true, isDistantRouteLamp: lowDetail);
+        }
+
+        internal FogLight WithDetail()
+        {
+            return new FogLight(Position, Direction, Length, StartRadius, RadiusGrowth, Color,
+                hasMatchedLens, IsRouteLamp, isHeadlight: IsHeadlight);
+        }
+
         internal FogLight WithLensRadius(float lensRadius)
         {
             float radius = ScatteringRadius(lensRadius);
             return new FogLight(Position, Direction, Length, hasMatchedLens ? MathF.Max(StartRadius, radius) : radius,
-                RadiusGrowth, Color, true, IsHeadlight);
+                RadiusGrowth, Color, true, IsRouteLamp, IsDistantRouteLamp, IsHeadlight);
         }
 
         internal FogLight WithDaylight(float daylight)
         {
             float reach = MathHelper.Lerp(1f, 0.42f, daylight);
             return new FogLight(Position, Direction, Length * reach, StartRadius * MathHelper.Lerp(1f, 0.93f, daylight),
-                RadiusGrowth * reach, Color * MathHelper.Lerp(1f, 0.36f, daylight), hasMatchedLens, IsHeadlight);
+                RadiusGrowth * reach, Color * MathHelper.Lerp(1f, 0.36f, daylight), hasMatchedLens, IsRouteLamp, IsDistantRouteLamp, IsHeadlight);
         }
 
         internal FogLight WithAxialSpread(float blend)
@@ -83,7 +109,7 @@ namespace Orts.Viewer3D
             var tint = Vector3.Lerp(Color, new Vector3(luminance), 0.84f * blend);
             return new FogLight(Position, Direction, Length, StartRadius * MathHelper.Lerp(1f, 1.28f, blend),
                 RadiusGrowth * MathHelper.Lerp(1f, 2.05f, blend), tint * MathHelper.Lerp(1f, 0.72f, blend),
-                hasMatchedLens, IsHeadlight);
+                hasMatchedLens, IsRouteLamp, IsDistantRouteLamp, IsHeadlight);
         }
 
         static float ScatteringRadius(float lensRadius) => float.IsFinite(lensRadius) ? MathF.Max(0.025f, lensRadius * 1.2f) : 0.025f;
@@ -98,6 +124,7 @@ namespace Orts.Viewer3D
         const int MaxVisibleLights = 24;
         const int MaxSlices = 256;
         const float LongBeamLengthM = 6f;
+        const int RouteBatchVertices = 4096;
 
         readonly EffectParameter projection;
         readonly EffectParameter lightPosition;
@@ -107,8 +134,10 @@ namespace Orts.Viewer3D
         readonly EffectParameter medium;
         readonly EffectParameter axialBlend;
         readonly VertexPositionTexture[] vertices = new VertexPositionTexture[MaxSlices * 6];
+        readonly RouteFogVertex[] routeVertices = new RouteFogVertex[RouteBatchVertices];
         readonly EffectPass headlightPass;
         readonly EffectPass cabHeadlightPass;
+        readonly EffectPass routeBatchPass;
         readonly BlendState scatteringBlend = new BlendState
         {
             ColorSourceBlend = Blend.One,
@@ -129,13 +158,14 @@ namespace Orts.Viewer3D
             headlightPass = Techniques["HeadlightFog"].Passes[0];
             cabHeadlightPass = Techniques[graphicsDevice.GraphicsProfile == GraphicsProfile.HiDef
                 ? "CabHeadlightFog" : "CabHeadlightFogReach"].Passes[0];
+            routeBatchPass = Techniques["RouteFogBatch"].Passes[0];
         }
 
         internal void Draw(List<FogLight> lights, Vector4 fogMedium, Matrix view, Matrix cameraProjection,
-            Vector3 cameraPosition, float nearPlane, bool cabView = false)
+            Vector3 cameraPosition, float nearPlane, bool cabView = false, bool batchRouteGlows = false)
         {
             // Prefer nearby lights, giving long beams enough weight to remain visible among smaller emitters.
-            if (lights.Count > MaxVisibleLights)
+            if (!batchRouteGlows && lights.Count > MaxVisibleLights)
                 lights.Sort((left, right) => Priority(left, cameraPosition).CompareTo(Priority(right, cameraPosition)));
 
             projection.SetValue(cameraProjection);
@@ -152,10 +182,11 @@ namespace Orts.Viewer3D
             {
                 medium.SetValue(new Vector3(MathHelper.Clamp(fogMedium.Y * 0.60f, 0f, 1f),
                     fogMedium.X * 1.44f + fogMedium.Z, 0.52f * fogMedium.Y));
-                int count = Math.Min(lights.Count, MaxVisibleLights);
+                int count = batchRouteGlows ? lights.Count : Math.Min(lights.Count, MaxVisibleLights);
                 for (int i = 0; i < count; i++)
                 {
                     FogLight light = lights[i];
+                    if (batchRouteGlows && light.IsDistantRouteLamp) break;
                     var position = Vector3.Transform(light.Position, view);
                     var direction = Vector3.Normalize(Vector3.TransformNormal(light.Direction, view));
                     // Looking along the beam can expose the rim in either cab or exterior view.
@@ -173,13 +204,16 @@ namespace Orts.Viewer3D
                     lightDirection.SetValue(beam ? direction : Vector3.Zero);
                     lightShape.SetValue(new Vector4(beam ? 1f / light.Length : 0f, light.StartRadius,
                         light.RadiusGrowth, viewAttenuation));
-                    lightColor.SetValue(light.Color);
+                    float brightness = light.IsRouteLamp ? RouteDistanceBrightness(position.Length()) : 1f;
+                    lightColor.SetValue(light.Color * brightness);
                     if (blend > 0f)
                         axialBlend.SetValue(blend);
                     var lightPass = blend > 0f ? cabHeadlightPass : light.IsHeadlight ? headlightPass : pass;
                     lightPass.Apply();
                     device.DrawUserPrimitives(PrimitiveType.TriangleList, vertices, 0, vertexCount / 3);
                 }
+                if (batchRouteGlows)
+                    DrawRouteGlows(lights, view, nearPlane);
             }
             finally
             {
@@ -192,6 +226,69 @@ namespace Orts.Viewer3D
         internal static float HeadlightAxialBlend(float viewDirectionZ, bool cabView) =>
             cabView ? 1f : MathHelper.SmoothStep(0f, 1f, (MathF.Abs(viewDirectionZ) - 0.62f) / 0.34f);
 
+        readonly struct RouteFogVertex : IVertexType
+        {
+            static readonly VertexDeclaration Declaration = new VertexDeclaration(
+                new VertexElement(0, VertexElementFormat.Vector3, VertexElementUsage.Position, 0),
+                new VertexElement(12, VertexElementFormat.Single, VertexElementUsage.TextureCoordinate, 0),
+                new VertexElement(16, VertexElementFormat.Vector3, VertexElementUsage.TextureCoordinate, 1),
+                new VertexElement(28, VertexElementFormat.Vector3, VertexElementUsage.TextureCoordinate, 2),
+                new VertexElement(40, VertexElementFormat.Vector4, VertexElementUsage.TextureCoordinate, 3),
+                new VertexElement(56, VertexElementFormat.Vector3, VertexElementUsage.TextureCoordinate, 4));
+
+            public readonly Vector3 Position;
+            public readonly float Thickness;
+            public readonly Vector3 LightPosition;
+            public readonly Vector3 LightDirection;
+            public readonly Vector4 Shape;
+            public readonly Vector3 Color;
+
+            public RouteFogVertex(VertexPositionTexture slice, Vector3 position, Vector3 direction, Vector4 shape, Vector3 color)
+            {
+                Position = slice.Position;
+                Thickness = slice.TextureCoordinate.X;
+                LightPosition = position;
+                LightDirection = direction;
+                Shape = shape;
+                Color = color;
+            }
+
+            VertexDeclaration IVertexType.VertexDeclaration => Declaration;
+        }
+
+        void DrawRouteGlows(List<FogLight> lights, Matrix view, float nearPlane)
+        {
+            int batchCount = 0;
+            foreach (var light in lights)
+            {
+                if (!light.IsDistantRouteLamp) continue;
+                var position = Vector3.Transform(light.Position, view);
+                var direction = Vector3.Normalize(Vector3.TransformNormal(light.Direction, view));
+                int sliceCount = BuildSlices(light, position, direction, nearPlane);
+                if (sliceCount == 0) continue;
+                if (batchCount + sliceCount > routeVertices.Length)
+                {
+                    DrawRouteBatch(batchCount);
+                    batchCount = 0;
+                }
+
+                var shape = new Vector4(light.Length > 0 ? 1f / light.Length : 0f, light.StartRadius,
+                    light.RadiusGrowth, ViewAttenuation(light, direction, position));
+                var beamDirection = light.Length > 0 ? direction : Vector3.Zero;
+                var color = light.Color * RouteDistanceBrightness(position.Length());
+                for (int i = 0; i < sliceCount; i++)
+                    routeVertices[batchCount++] = new RouteFogVertex(vertices[i], position, beamDirection, shape, color);
+            }
+            DrawRouteBatch(batchCount);
+        }
+
+        void DrawRouteBatch(int count)
+        {
+            if (count == 0) return;
+            routeBatchPass.Apply();
+            GraphicsDevice.DrawUserPrimitives(PrimitiveType.TriangleList, routeVertices, 0, count / 3);
+        }
+
         static float ViewAttenuation(FogLight light, Vector3 direction, Vector3 position)
         {
             if (light.Length <= 0f) return 1f;
@@ -201,9 +298,11 @@ namespace Orts.Viewer3D
 
             // Keep side-on beams legible and soften the longer optical path when viewed along the axis.
             float axial = MathHelper.SmoothStep(0f, 1f, (MathF.Abs(facing) - 0.32f) / 0.68f);
-            return MathHelper.Lerp(1f, 0.53f, axial);
+            return MathHelper.Lerp(1f, light.IsRouteLamp ? 0.72f : 0.53f, axial);
         }
 
+        static float RouteDistanceBrightness(float distance) =>
+            MathHelper.SmoothStep(1f, 0.40f, (distance - 250f) / 400f);
 
         static float Priority(FogLight light, Vector3 cameraPosition) =>
             Vector3.DistanceSquared(light.Position, cameraPosition) / (light.Length >= LongBeamLengthM ? 5f : 1f);
@@ -282,7 +381,8 @@ namespace Orts.Viewer3D
                 int nearSlices = (int)MathF.Ceiling(MathF.Log(1f + nearSpan / growthWidth) / growthRate);
                 int farSlices = (int)MathF.Ceiling(MathF.Log(1f + farSpan / growthWidth) / growthRate);
                 // Platform lamps can appear in rows. Keep their sampling cost bounded.
-                int sliceBudget = MaxSlices;
+                float detailLoss = MathHelper.SmoothStep(0f, 1f, (position.Length() - 80f) / 420f);
+                int sliceBudget = light.IsDistantRouteLamp ? 8 : light.IsRouteLamp ? (int)MathHelper.Lerp(32f, 12f, detailLoss) : MaxSlices;
                 if (nearSlices + farSlices > sliceBudget)
                 {
                     bool hasNear = nearSlices > 0, hasFar = farSlices > 0;
@@ -294,7 +394,7 @@ namespace Orts.Viewer3D
                 AppendSlices(intersectableEdges, lensZ, minZ, farSlices, growthWidth, ref vertexCount);
             }
             else
-                AppendSlices(intersectableEdges, maxZ, minZ, 16, 0, ref vertexCount);
+                AppendSlices(intersectableEdges, maxZ, minZ, light.IsDistantRouteLamp ? 6 : 16, 0, ref vertexCount);
 
             return vertexCount;
         }

@@ -244,7 +244,7 @@ namespace Orts.Viewer3D
             return true;
         }
 
-        internal void DrawSceneReflections(RenderTarget2D scene, Matrix projection, float strength)
+        internal void DrawSceneReflections(RenderTarget2D scene, Matrix projection, float strength, RouteLightFile appearance)
         {
             int width = Math.Max(1, (scene.Width + 1) / 2);
             int height = Math.Max(1, (scene.Height + 1) / 2);
@@ -260,7 +260,8 @@ namespace Orts.Viewer3D
             postEffect.Parameters["ReflectionProjection"].SetValue(projection);
             postEffect.Parameters["ReflectionInverseProjection"].SetValue(Matrix.Invert(projection));
             postEffect.Parameters["ReflectionStrength"].SetValue(strength);
-            postEffect.Parameters["RouteSceneBlur"]?.SetValue(Vector2.One);
+            postEffect.Parameters["RouteSceneBlur"]?.SetValue(new Vector2(
+                appearance?.TrainWet?.Values.X ?? 1f, appearance?.TerrainWet?.Values.X ?? 1f));
             postEffect.CurrentTechnique = postEffect.Techniques["SceneReflection"];
             DrawFullscreen(scene, width, height);
 
