@@ -257,6 +257,7 @@ namespace Orts.Viewer3D
         RouteLightRenderer routeLights;
 
         internal RouteLightFile RouteAppearance { get; private set; }
+        internal float SceneMoonlight { get; private set; } = 1f;
         internal void ReloadRouteLights(RouteLightFile file, bool logLoad = true)
         {
             routeLights = new RouteLightRenderer(file, Viewer.Tiles, logLoad);
@@ -644,6 +645,12 @@ namespace Orts.Viewer3D
             sunDirection = mstsEnvironment ? Viewer.World.MSTSSky.mstsskysolarDirection : Viewer.World.Sky.SolarDirection;
 
             SceneryShader.SetLightVector_ZFar(sunDirection, Viewer.Settings.ViewingDistance);
+            var night = frame.Appearance;
+            SceneMoonlight = night.Moonlight;
+            float moonHeight = mstsEnvironment ? Viewer.World.MSTSSky.mstsskylunarDirection.Y : Viewer.World.Sky.LunarDirection.Y;
+            float moonVisibility = MathHelper.SmoothStep(0f, 1f, Math.Clamp(moonHeight / 0.3f, 0f, 1f))
+                * (1f - frame.OvercastFactor) * (1f - frame.RainStrength);
+            SceneryShader.SetNightAmbient(night.Darkness, 0.08f * (night.Moonlight - 1f) * moonVisibility);
             float visibility = frame.FogVisibilityM;
             SceneryShader.SetHeadlightFog(frame.FogMedium.Y, frame.CabHeadlightView);
             SceneryShader.SetWetWeather(new Vector4(frame.RainStrength, (float)(Viewer.RealTime % 3600.0),

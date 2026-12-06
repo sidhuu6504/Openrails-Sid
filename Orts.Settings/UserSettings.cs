@@ -217,6 +217,15 @@ namespace ORTS.Settings
         [Default(true)]
         public bool ElectricHotStart { get; set; }
 
+        // Each weather has a day and night profile of seven signed percentages.
+        [Default(new[] {
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 })]
+        public int[] SceneAppearanceProfiles { get; set; }
+        [Default(new[] { 50, 50 })]
+        public int[] WindowPosition_SceneAppearance { get; set; }
+
         // Data logger settings:
         [Default("comma")]
         public string DataLoggerSeparator { set; get; }

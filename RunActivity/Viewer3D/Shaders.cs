@@ -191,6 +191,16 @@ namespace Orts.Viewer3D
         Vector3 _sunDirection;
         bool _imageTextureIsNight;
 
+        float nightBrightness = 0.2f;
+        float halfNightBrightness = 0.6f;
+
+        internal void SetNightAmbient(float darkness, float moonAmbient)
+        {
+            float ambientScale = 2f - darkness;
+            nightBrightness = MathHelper.Clamp(0.2f * ambientScale + moonAmbient, 0f, 1f);
+            halfNightBrightness = MathHelper.Clamp(0.6f * ambientScale + moonAmbient, 0f, 1f);
+        }
+
         public void SetViewMatrix(ref Matrix v)
         {
             _eyeVector = Vector3.Normalize(new Vector3(v.M13, v.M23, v.M33));
@@ -209,9 +219,7 @@ namespace Orts.Viewer3D
 
             float FullBrightness = (float)vIn / 20.0f;
             //const float HalfShadowBrightness = 0.75;
-            const float HalfNightBrightness = 0.6f;
             const float ShadowBrightness = 0.5f;
-            const float NightBrightness = 0.2f;
 
             if (_imageTextureIsNight)
             {
@@ -228,8 +236,8 @@ namespace Orts.Viewer3D
 
                 var nightEffect = MathHelper.Clamp((_sunDirection.Y - finishNightTrans) / (startNightTrans - finishNightTrans), 0, 1);
 
-                nightColorModifier.SetValue(MathHelper.Lerp(NightBrightness, FullBrightness, nightEffect));
-                halfNightColorModifier.SetValue(MathHelper.Lerp(HalfNightBrightness, FullBrightness, nightEffect));
+                nightColorModifier.SetValue(MathHelper.Lerp(nightBrightness, FullBrightness, nightEffect));
+                halfNightColorModifier.SetValue(MathHelper.Lerp(halfNightBrightness, FullBrightness, nightEffect));
                 vegetationAmbientModifier.SetValue(MathHelper.Lerp(ShadowBrightness, FullBrightness, _zBias_Lighting.Y));
             }
         }
@@ -495,6 +503,7 @@ namespace Orts.Viewer3D
         readonly EffectParameter cloudMapTexture;
 
 
+        internal float MoonlightLevel { get; set; } = 1f;
 
         public Vector3 LightVector
         {
@@ -512,7 +521,8 @@ namespace Orts.Viewer3D
                 var moonColor1 = value.Y > 0.1f ? (1 - value.Y) / 1.5f : 1;
                 // Mask stars behind dark side (mask fades in)
                 var moonColor2 = _moonPhase != 6 && value.Y < 0.13 ? -6.25f * value.Y + 0.8125f : 0;
-                moonColor.SetValue(new Vector2(moonColor1, moonColor2));
+                float night = MathHelper.SmoothStep(0f, 1f, Math.Clamp((0.1f - value.Y) / 0.2f, 0f, 1f));
+                moonColor.SetValue(new Vector2(moonColor1 * MathHelper.Lerp(1f, MoonlightLevel, night), moonColor2));
             }
         }
 

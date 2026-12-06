@@ -13,6 +13,8 @@ float4x4 ReflectionInverseProjection;
 float ReflectionStrength;
 float2 RouteSceneBlur;
 float SceneEdgeAA;
+float4 ColorGrade; // brightness, contrast, saturation, temperature
+float ColorGradeTint; // green to magenta
 float2 PixelSize;
 float2 SunScreenPos;
 float2 SunDiscUV;
@@ -283,6 +285,16 @@ float3 ApplySunset(float3 color, float3 ray, float sky)
     return lerp(color, warmSky, tint);
 }
 
+float3 ApplyColorGrade(float3 color)
+{
+    color = (color - 0.5) * (1.0 + 0.5 * ColorGrade.y) + 0.5 + 0.25 * ColorGrade.x;
+    float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
+    color = lerp(luma.xxx, color, 1.0 + ColorGrade.z);
+    float3 balance = ColorGrade.w * float3(0.18, 0.0, -0.18)
+        + ColorGradeTint * float3(0.08, -0.05, 0.08);
+    return color * (1.0 + balance);
+}
+
 float3 CompositeColor(VertexShaderOutput input)
 {
     float2 uv = input.TextureCoordinates;
@@ -310,6 +322,11 @@ float3 CompositeColor(VertexShaderOutput input)
 float4 PS_Main(VertexShaderOutput input) : COLOR0
 {
     return float4(saturate(CompositeColor(input)), 1.0) * input.Color;
+}
+
+float4 PS_GradedMain(VertexShaderOutput input) : COLOR0
+{
+    return float4(saturate(ApplyColorGrade(CompositeColor(input))), 1.0) * input.Color;
 }
 
 float3 UnpackSceneNormal(float2 packed)
@@ -455,3 +472,10 @@ technique Composite
     }
 }
 
+technique GradedComposite
+{
+    pass P0
+    {
+        PixelShader = compile ps_4_0 PS_GradedMain();
+    }
+}

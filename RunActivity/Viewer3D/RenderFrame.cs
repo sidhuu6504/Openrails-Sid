@@ -365,6 +365,7 @@ namespace Orts.Viewer3D
         internal StormLightning.Flash Lightning { get; private set; }
         SharedMaterialManager materials;
         internal SolarAtmosphere SunAtmosphere { get; private set; }
+        internal SceneAppearance Appearance { get; private set; }
         internal float FogVisibilityM { get; private set; } = 10000f;
         internal Vector4 FogMedium { get; private set; }
         Camera Camera;
@@ -493,6 +494,8 @@ namespace Orts.Viewer3D
                 SolarDirection = viewer.World.MSTSSky.mstsskysolarDirection;
 
             ClockTime = viewer.Simulator.ClockTime;
+            if (viewer.RouteLightPreview == null)
+                Appearance = SceneAppearance.ForFrame(viewer.Settings, viewer.Simulator.WeatherType, SolarDirection.Y);
             fogLightRenderer = viewer.MaterialManager.FogLightRenderer;
             float visibility = viewer.Settings.UseMSTSEnv ? viewer.World.MSTSSky.mstsskyfogDistance :
                 viewer.Simulator.Weather?.VisibilityM ?? 0f;
@@ -1344,7 +1347,7 @@ namespace Orts.Viewer3D
 
                 if (PostProcessor.IsReady)
                 {
-                    PostProcessor.Draw(RenderSurface);
+                    PostProcessor.Draw(RenderSurface, Appearance.Grade);
                 }
                 else
                 {

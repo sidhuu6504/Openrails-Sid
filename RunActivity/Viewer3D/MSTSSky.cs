@@ -580,6 +580,7 @@ namespace Orts.Viewer3D
             if (Viewer.World.MSTSSky.mstsskylatitude > 0) // TODO: Use a dirty flag to determine if it is necessary to set the texture again
                 MSTSSkyShader.StarMapTexture = MSTSSkyStarTexture;
             MSTSSkyShader.Random = Viewer.World.MSTSSky.mstsskymoonPhase; // Keep setting this before LightVector for the preshader to work correctly
+            MSTSSkyShader.MoonlightLevel = Viewer.MaterialManager.SceneMoonlight;
             MSTSSkyShader.LightVector = Viewer.World.MSTSSky.mstsskysolarDirection;
             MSTSSkyShader.Time = (float)Viewer.Simulator.ClockTime / 100000;
             MSTSSkyShader.MoonScale = MSTSSkyConstants.skyRadius / 20;

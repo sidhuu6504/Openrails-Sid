@@ -35,6 +35,7 @@ namespace Orts.Viewer3D
             MathHelper.SmoothStep(0f, 1f, (value - start) / (end - start));
     }
 
+    internal readonly record struct SceneColorGrade(Vector4 Levels, float Tint);
 
     public class PostProcessor : IDisposable
     {
@@ -283,7 +284,7 @@ namespace Orts.Viewer3D
             graphicsDevice.RasterizerState = RasterizerState.CullCounterClockwise;
         }
 
-        internal void Draw(RenderTarget2D scene)
+        internal void Draw(RenderTarget2D scene, SceneColorGrade? grade)
         {
             if (!IsReady) return;
 
@@ -310,7 +311,13 @@ namespace Orts.Viewer3D
             else
                 postEffect.Parameters["SolarTexture"].SetValue(whitePixel);
 
-            postEffect.CurrentTechnique = postEffect.Techniques["Composite"];
+            postEffect.CurrentTechnique = grade == null
+                ? postEffect.Techniques["Composite"] : postEffect.Techniques["GradedComposite"];
+            if (grade.HasValue)
+            {
+                postEffect.Parameters["ColorGrade"].SetValue(grade.Value.Levels);
+                postEffect.Parameters["ColorGradeTint"].SetValue(grade.Value.Tint);
+            }
             DrawFullscreen(scene, scene.Width, scene.Height);
 
             graphicsDevice.DepthStencilState = DepthStencilState.Default;

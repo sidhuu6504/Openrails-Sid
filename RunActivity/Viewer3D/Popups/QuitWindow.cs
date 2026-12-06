@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2012, 2013 by the Open Rails project.
+// COPYRIGHT 2012, 2013 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -28,37 +28,56 @@ namespace Orts.Viewer3D.Popups
 {
     public class QuitWindow : Window
     {
+        readonly SceneAppearanceWindow options;
+
         public QuitWindow(WindowManager owner)
-            : base(owner, Window.DecorationSize.X + owner.TextFontDefault.Height * 12, Window.DecorationSize.Y + owner.TextFontDefault.Height * 6, Viewer.Catalog.GetString("Pause Menu"))
+            : base(owner, Window.DecorationSize.X + owner.TextFontDefault.Height * 12, Window.DecorationSize.Y + owner.TextFontDefault.Height * 8, Viewer.Catalog.GetString("Pause Menu"))
         {
+            options = new SceneAppearanceWindow(owner, () => CloseOptions());
+        }
+
+        internal bool CloseOptions()
+        {
+            if (!options.Visible)
+                return false;
+            options.Visible = false;
+            Visible = true;
+            return true;
         }
 
         protected override ControlLayout Layout(ControlLayout layout)
         {
-            Label buttonQuit, buttonSave, buttonContinue;
             var vbox = base.Layout(layout).AddLayoutVertical();
-            var heightForLabels = 10;
-			if (!Orts.MultiPlayer.MPManager.IsMultiPlayer())
-				heightForLabels = (vbox.RemainingHeight - 2 * ControlLayout.SeparatorSize) / 3;
-			else heightForLabels = (vbox.RemainingHeight - 2 * ControlLayout.SeparatorSize) / 2;
-            var spacing = (heightForLabels - Owner.TextFontDefault.Height) / 2;
-            vbox.AddSpace(0, spacing);
-            vbox.Add(buttonQuit = new Label(vbox.RemainingWidth, Owner.TextFontDefault.Height, Viewer.Catalog.GetStringFmt("Quit {1} ({0})", Owner.Viewer.Settings.Input.Commands[(int)UserCommand.GameQuit], Application.ProductName), LabelAlignment.Center));
-            vbox.AddSpace(0, spacing);
+            bool multiplayer = Orts.MultiPlayer.MPManager.IsMultiPlayer();
+            int buttonCount = multiplayer ? 3 : 4;
+            int line = Owner.TextFontDefault.Height;
+            int rowHeight = (vbox.RemainingHeight - (buttonCount - 1) * ControlLayout.SeparatorSize) / buttonCount;
+            int padding = Math.Max(0, (rowHeight - line) / 2);
+
+            void AddButton(string text, Action<Control, Point> click)
+            {
+                vbox.AddSpace(0, padding);
+                var button = new Label(vbox.RemainingWidth, line, text, LabelAlignment.Center);
+                button.Click += click;
+                vbox.Add(button);
+                vbox.AddSpace(0, padding);
+            }
+
+            var commands = Owner.Viewer.Settings.Input.Commands;
+            AddButton(Viewer.Catalog.GetStringFmt("Quit {1} ({0})", commands[(int)UserCommand.GameQuit], Application.ProductName), buttonQuit_Click);
             vbox.AddHorizontalSeparator();
-			if (!Orts.MultiPlayer.MPManager.IsMultiPlayer())
-			{
-                buttonSave = new Label(vbox.RemainingWidth, Owner.TextFontDefault.Height, Viewer.Catalog.GetStringFmt("Save your game ({0})", Owner.Viewer.Settings.Input.Commands[(int)UserCommand.GameSave]), LabelAlignment.Center);
-				vbox.AddSpace(0, spacing);
-				vbox.Add(buttonSave);
-				vbox.AddSpace(0, spacing);
-				vbox.AddHorizontalSeparator();
-				buttonSave.Click += new Action<Control, Point>(buttonSave_Click);
-			}
-            vbox.AddSpace(0, spacing);
-            vbox.Add(buttonContinue = new Label(vbox.RemainingWidth, Owner.TextFontDefault.Height, Viewer.Catalog.GetStringFmt("Continue playing ({0})", Owner.Viewer.Settings.Input.Commands[(int)UserCommand.GamePauseMenu]), LabelAlignment.Center));
-            buttonQuit.Click += new Action<Control, Point>(buttonQuit_Click);
-            buttonContinue.Click += new Action<Control, Point>(buttonContinue_Click);
+            if (!multiplayer)
+            {
+                AddButton(Viewer.Catalog.GetStringFmt("Save your game ({0})", commands[(int)UserCommand.GameSave]), buttonSave_Click);
+                vbox.AddHorizontalSeparator();
+            }
+            AddButton(Viewer.Catalog.GetString("Options"), (_, _) =>
+            {
+                Visible = false;
+                options.Open();
+            });
+            vbox.AddHorizontalSeparator();
+            AddButton(Viewer.Catalog.GetStringFmt("Continue playing ({0})", commands[(int)UserCommand.GamePauseMenu]), buttonContinue_Click);
             return vbox;
         }
 
