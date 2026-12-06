@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009 - 2023 by the Open Rails project.
+// COPYRIGHT 2009 - 2023 by the Open Rails project.
 //
 // This file is part of Open Rails.
 //
@@ -105,6 +105,7 @@ namespace Orts.Viewer3D
         readonly EffectParameter headlightRcpDistance;
         readonly EffectParameter headlightColor;
         readonly EffectParameter headlightFogExtinction;
+        readonly EffectParameter cabHeadlightView;
         readonly EffectParameter overcast;
         readonly EffectParameter viewerPos;
         readonly EffectParameter imageTextureIsNight;
@@ -237,10 +238,13 @@ namespace Orts.Viewer3D
 
         internal bool SupportsHeadlightFog => headlightFogExtinction != null;
 
-        internal void SetHeadlightFog(float mistStrength)
+        internal void SetHeadlightFog(float mistStrength, Vector3 cabView)
         {
-            // Keep the intense headlight core compact in dense air, on top of medium transmission.
-            headlightFogExtinction?.SetValue(0.053f * mistStrength * mistStrength);
+            // Scheduled fog already attenuates the cast through the scene medium.
+            // Add a small amount of extinction only in fog denser than that schedule.
+            float excessMist = MathF.Max(0f, mistStrength - 1f);
+            headlightFogExtinction?.SetValue(0.003f * excessMist * excessMist);
+            cabHeadlightView?.SetValue(cabView);
         }
 
         public void SetLightVector_ZFar(Vector3 sunDirection, int zFar)
@@ -256,7 +260,9 @@ namespace Orts.Viewer3D
             headlightPosition.SetValue(new Vector4(position, MathHelper.Clamp(lighting, 0, clampValue)));
             headlightDirection.SetValue(new Vector4(direction, 0.5f * (1 - minDotProduct))); // We want 50% brightness at the given dot product.
             headlightRcpDistance.SetValue(1f / distance); // Needed to be separated (direction * distance) because no pre-shaders are supported in XNA 4
-            headlightColor.SetValue(color);
+            var castColor = color;
+            castColor.W *= LightViewer.HeadlightCastScale;
+            headlightColor.SetValue(castColor);
         }
 
         public void SetHeadlightOff()
@@ -324,6 +330,7 @@ namespace Orts.Viewer3D
             headlightRcpDistance = Parameters["HeadlightRcpDistance"];
             headlightColor = Parameters["HeadlightColor"];
             headlightFogExtinction = Parameters["HeadlightFogExtinction"];
+            cabHeadlightView = Parameters["CabHeadlightView"];
             overcast = Parameters["Overcast"];
             viewerPos = Parameters["ViewerPos"];
             imageTextureIsNight = Parameters["ImageTextureIsNight"];
@@ -407,6 +414,7 @@ namespace Orts.Viewer3D
         readonly EffectParameter moonMapTexture;
         readonly EffectParameter moonMaskTexture;
         readonly EffectParameter cloudMapTexture;
+
 
 
         public Vector3 LightVector

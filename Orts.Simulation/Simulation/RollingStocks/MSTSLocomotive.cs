@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -101,6 +101,56 @@ namespace Orts.Simulation.RollingStocks
         // Switch states used by the matching ENG/INC light conditions.
         public bool WhiteMarker { get; private set; }
         public bool RedMarker { get; private set; }
+        public bool InactiveWhiteMarker { get; private set; }
+        public bool InactiveRedMarker { get; private set; }
+        public int InactiveHeadlight { get; private set; }
+
+        internal void SelectDrivingCab(bool rear)
+        {
+            if (UsingRearCab == rear)
+                return;
+
+            // The switches stay with their physical ends when the driver changes cabs.
+            (Headlight, InactiveHeadlight) = (InactiveHeadlight, Headlight);
+            (WhiteMarker, InactiveWhiteMarker) = (InactiveWhiteMarker, WhiteMarker);
+            (RedMarker, InactiveRedMarker) = (InactiveRedMarker, RedMarker);
+            UsingRearCab = rear;
+        }
+
+        public void SetInactiveHeadlight(int position)
+        {
+            position = Math.Clamp(position, 0, 2);
+            if (InactiveHeadlight == position)
+                return;
+
+            InactiveHeadlight = position;
+            ConfirmIndependentLight(position switch
+            {
+                1 => Simulator.Catalog.GetString("Inactive cab headlight: DIM"),
+                2 => Simulator.Catalog.GetString("Inactive cab headlight: BRIGHT"),
+                _ => Simulator.Catalog.GetString("Inactive cab headlight: OFF"),
+            });
+            SignalEvent(Event.LightSwitchToggle);
+        }
+
+        public void SetInactiveMarker(bool white, bool enabled)
+        {
+            if (white)
+            {
+                if (InactiveWhiteMarker == enabled)
+                    return;
+                InactiveWhiteMarker = enabled;
+            }
+            else
+            {
+                if (InactiveRedMarker == enabled)
+                    return;
+                InactiveRedMarker = enabled;
+            }
+            ConfirmIndependentLight(white
+                ? (enabled ? Simulator.Catalog.GetString("Inactive cab white markers: ON") : Simulator.Catalog.GetString("Inactive cab white markers: OFF"))
+                : (enabled ? Simulator.Catalog.GetString("Inactive cab red markers: ON") : Simulator.Catalog.GetString("Inactive cab red markers: OFF")));
+        }
         public bool FlasherLight { get; private set; }
         public bool PantoSpark { get; private set; }
         public bool TorchSignal { get; private set; }
@@ -235,7 +285,7 @@ namespace Orts.Simulation.RollingStocks
         // Versioned prefix before the existing Bell byte. Legacy saves begin
         // with a Boolean (0 or 1), so the marker is unambiguous without seeking.
         const byte IndependentLightSaveMarker = 0xA6;
-        const byte IndependentLightSaveVersion = 1;
+        const byte IndependentLightSaveVersion = 2;
 
         void SaveIndependentLights(BinaryWriter writer)
         {
@@ -246,9 +296,12 @@ namespace Orts.Simulation.RollingStocks
             if (PantoSpark) flags |= 8;
             if (TorchSignal) flags |= 16;
             if (DepartureSignal) flags |= 32;
+            if (InactiveWhiteMarker) flags |= 64;
+            if (InactiveRedMarker) flags |= 128;
             writer.Write(IndependentLightSaveMarker);
             writer.Write(IndependentLightSaveVersion);
             writer.Write(flags);
+            writer.Write((byte)InactiveHeadlight);
         }
 
         bool RestoreIndependentLightsAndBell(BinaryReader reader)
@@ -256,12 +309,15 @@ namespace Orts.Simulation.RollingStocks
             byte first = reader.ReadByte();
             byte flags = 0;
             bool bell;
+            InactiveHeadlight = 0;
             if (first == IndependentLightSaveMarker)
             {
                 byte version = reader.ReadByte();
-                if (version != IndependentLightSaveVersion)
+                if (version != 1 && version != IndependentLightSaveVersion)
                     throw new InvalidDataException("Unsupported independent light save version: " + version);
                 flags = reader.ReadByte();
+                if (version >= 2)
+                    InactiveHeadlight = Math.Clamp((int)reader.ReadByte(), 0, 2);
                 bell = reader.ReadBoolean();
             }
             else
@@ -279,6 +335,8 @@ namespace Orts.Simulation.RollingStocks
             PantoSpark = (flags & 8) != 0;
             TorchSignal = (flags & 16) != 0;
             DepartureSignal = (flags & 32) != 0;
+            InactiveWhiteMarker = (flags & 64) != 0;
+            InactiveRedMarker = (flags & 128) != 0;
             return bell;
         }
         #endregion
@@ -307,6 +365,14 @@ namespace Orts.Simulation.RollingStocks
         public bool ManualHorn = false;
         internal bool AIDepartureHorn;
         internal bool AIDepartureBell;
+        internal bool AIPassingHorn;
+        internal bool AIPassingBell;
+
+        internal void SignalAIPassingSanderSound(bool sounding)
+        {
+            if (!Sander)
+                base.SignalEvent(sounding ? Event.SanderOn : Event.SanderOff);
+        }
         public bool TCSHorn = false;
         public bool Horn = false;
         protected bool PreviousHorn = false;
@@ -3278,7 +3344,7 @@ namespace Orts.Simulation.RollingStocks
         /// </summary>
         protected virtual void UpdateHornAndBell(float elapsedClockSeconds)
         {
-            Horn = ManualHorn || TCSHorn || AIDepartureHorn;
+            Horn = ManualHorn || TCSHorn || AIDepartureHorn || AIPassingHorn;
             if (Horn && !PreviousHorn)
             {
                 HornRecent = true;
@@ -3301,7 +3367,7 @@ namespace Orts.Simulation.RollingStocks
                 HornStartTime = null;
             }
 
-            if (ManualBell || AIDepartureBell)
+            if (ManualBell || AIDepartureBell || AIPassingBell)
             {
                 BellState = SoundState.Sound;
             }

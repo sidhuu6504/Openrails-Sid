@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2012, 2013, 2014, 2015 by the Open Rails project.
+// COPYRIGHT 2012, 2013, 2014, 2015 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -1393,6 +1393,17 @@ namespace Orts.Common
         }
     }
 
+    [Serializable]
+    public sealed class InactiveHeadlightCommand : IndexCommand
+    {
+        public InactiveHeadlightCommand(CommandLog log, int position) : base(log, position)
+        {
+            Redo();
+        }
+
+        public override void Redo() => HeadlightCommand.Receiver?.SetInactiveHeadlight(Index);
+    }
+
     #region Independent light commands
     // Store the requested state so replay sets it explicitly instead of toggling.
     // Receivers are assigned with the other locomotive commands in Simulator.cs.
@@ -1402,15 +1413,24 @@ namespace Orts.Common
     {
         public static MSTSLocomotive Receiver { get; set; }
 
-        public WhiteMarkerCommand(CommandLog log, bool toState)
+        [System.Runtime.Serialization.OptionalField]
+        readonly bool inactiveCab;
+
+        public WhiteMarkerCommand(CommandLog log, bool toState) : this(log, toState, false) { }
+
+        public WhiteMarkerCommand(CommandLog log, bool toState, bool inactiveCab)
             : base(log, toState)
         {
+            this.inactiveCab = inactiveCab;
             Redo();
         }
 
         public override void Redo()
         {
-            Receiver?.SetWhiteMarker(ToState);
+            if (inactiveCab)
+                Receiver?.SetInactiveMarker(white: true, ToState);
+            else
+                Receiver?.SetWhiteMarker(ToState);
         }
 
         public override string ToString()
@@ -1424,15 +1444,24 @@ namespace Orts.Common
     {
         public static MSTSLocomotive Receiver { get; set; }
 
-        public RedMarkerCommand(CommandLog log, bool toState)
+        [System.Runtime.Serialization.OptionalField]
+        readonly bool inactiveCab;
+
+        public RedMarkerCommand(CommandLog log, bool toState) : this(log, toState, false) { }
+
+        public RedMarkerCommand(CommandLog log, bool toState, bool inactiveCab)
             : base(log, toState)
         {
+            this.inactiveCab = inactiveCab;
             Redo();
         }
 
         public override void Redo()
         {
-            Receiver?.SetRedMarker(ToState);
+            if (inactiveCab)
+                Receiver?.SetInactiveMarker(white: false, ToState);
+            else
+                Receiver?.SetRedMarker(ToState);
         }
 
         public override string ToString()

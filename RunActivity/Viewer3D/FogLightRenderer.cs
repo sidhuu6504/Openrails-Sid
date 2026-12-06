@@ -23,9 +23,10 @@ namespace Orts.Viewer3D
         internal readonly float RadiusGrowth;
         internal float EndRadius => StartRadius + RadiusGrowth;
         readonly bool hasMatchedLens;
+        internal readonly bool IsHeadlight;
 
         FogLight(Vector3 position, Vector3 direction, float length, float startRadius, float radiusGrowth, Vector3 color,
-            bool hasMatchedLens = false)
+            bool hasMatchedLens = false, bool isHeadlight = false)
         {
             Position = position;
             Direction = direction;
@@ -34,6 +35,7 @@ namespace Orts.Viewer3D
             RadiusGrowth = radiusGrowth;
             Color = color;
             this.hasMatchedLens = hasMatchedLens;
+            IsHeadlight = isHeadlight;
         }
 
         internal static FogLight Halo(Vector3 position, float radius, Vector4 color, float strength) =>
@@ -48,29 +50,40 @@ namespace Orts.Viewer3D
             // Each lamp type illuminates a different width of fog within its authored aperture.
             float spread = kind switch
             {
-                FogBeamKind.Headlight => 0.19f,
+                FogBeamKind.Headlight => 0.22f,
                 FogBeamKind.Signal => 0.39f,
                 FogBeamKind.Flasher => 0.28f,
                 _ => 0.21f,
             };
             float slope = MathF.Tan(halfAngle);
             float growth = length * spread * slope / (1f + slope);
+            bool isHeadlight = kind == FogBeamKind.Headlight;
+            // Tone down the scattered light independently of surface illumination.
             return new FogLight(position, direction, length, ScatteringRadius(lensRadius), growth,
-                ScatteringColor(color, strength));
+                ScatteringColor(color, isHeadlight ? strength * 0.62f : strength), isHeadlight: isHeadlight);
         }
 
         internal FogLight WithLensRadius(float lensRadius)
         {
             float radius = ScatteringRadius(lensRadius);
             return new FogLight(Position, Direction, Length, hasMatchedLens ? MathF.Max(StartRadius, radius) : radius,
-                RadiusGrowth, Color, true);
+                RadiusGrowth, Color, true, IsHeadlight);
         }
 
         internal FogLight WithDaylight(float daylight)
         {
             float reach = MathHelper.Lerp(1f, 0.42f, daylight);
             return new FogLight(Position, Direction, Length * reach, StartRadius * MathHelper.Lerp(1f, 0.93f, daylight),
-                RadiusGrowth * reach, Color * MathHelper.Lerp(1f, 0.36f, daylight), hasMatchedLens);
+                RadiusGrowth * reach, Color * MathHelper.Lerp(1f, 0.36f, daylight), hasMatchedLens, IsHeadlight);
+        }
+
+        internal FogLight WithAxialSpread(float blend)
+        {
+            float luminance = Vector3.Dot(Color, new Vector3(0.2126f, 0.7152f, 0.0722f));
+            var tint = Vector3.Lerp(Color, new Vector3(luminance), 0.84f * blend);
+            return new FogLight(Position, Direction, Length, StartRadius * MathHelper.Lerp(1f, 1.28f, blend),
+                RadiusGrowth * MathHelper.Lerp(1f, 2.05f, blend), tint * MathHelper.Lerp(1f, 0.72f, blend),
+                hasMatchedLens, IsHeadlight);
         }
 
         static float ScatteringRadius(float lensRadius) => float.IsFinite(lensRadius) ? MathF.Max(0.025f, lensRadius * 1.2f) : 0.025f;
@@ -92,7 +105,10 @@ namespace Orts.Viewer3D
         readonly EffectParameter lightShape;
         readonly EffectParameter lightColor;
         readonly EffectParameter medium;
+        readonly EffectParameter axialBlend;
         readonly VertexPositionTexture[] vertices = new VertexPositionTexture[MaxSlices * 6];
+        readonly EffectPass headlightPass;
+        readonly EffectPass cabHeadlightPass;
         readonly BlendState scatteringBlend = new BlendState
         {
             ColorSourceBlend = Blend.One,
@@ -109,10 +125,14 @@ namespace Orts.Viewer3D
             lightShape = Parameters["LightShape"];
             lightColor = Parameters["LightColor"];
             medium = Parameters["Medium"];
+            axialBlend = Parameters["AxialBlend"];
+            headlightPass = Techniques["HeadlightFog"].Passes[0];
+            cabHeadlightPass = Techniques[graphicsDevice.GraphicsProfile == GraphicsProfile.HiDef
+                ? "CabHeadlightFog" : "CabHeadlightFogReach"].Passes[0];
         }
 
         internal void Draw(List<FogLight> lights, Vector4 fogMedium, Matrix view, Matrix cameraProjection,
-            Vector3 cameraPosition, float nearPlane)
+            Vector3 cameraPosition, float nearPlane, bool cabView = false)
         {
             // Prefer nearby lights, giving long beams enough weight to remain visible among smaller emitters.
             if (lights.Count > MaxVisibleLights)
@@ -138,6 +158,10 @@ namespace Orts.Viewer3D
                     FogLight light = lights[i];
                     var position = Vector3.Transform(light.Position, view);
                     var direction = Vector3.Normalize(Vector3.TransformNormal(light.Direction, view));
+                    // Looking along the beam can expose the rim in either cab or exterior view.
+                    float blend = light.IsHeadlight ? HeadlightAxialBlend(direction.Z, cabView) : 0f;
+                    if (blend > 0f)
+                        light = light.WithAxialSpread(blend);
                     int vertexCount = BuildSlices(light, position, direction, nearPlane);
                     if (vertexCount == 0)
                         continue;
@@ -145,14 +169,15 @@ namespace Orts.Viewer3D
                     lightPosition.SetValue(position);
                     bool beam = light.Length > 0f;
                     // Head-on rays travel farther through the shaft than rays viewed from the side.
-                    float facing = Vector3.Dot(direction, position) / MathF.Max(position.Length(), 0.01f);
-                    float facingSquared = facing * facing;
-                    float axial = facingSquared * facingSquared;
+                    float viewAttenuation = ViewAttenuation(light, direction, position);
                     lightDirection.SetValue(beam ? direction : Vector3.Zero);
                     lightShape.SetValue(new Vector4(beam ? 1f / light.Length : 0f, light.StartRadius,
-                        light.RadiusGrowth, 1f - 0.68f * axial * axial));
+                        light.RadiusGrowth, viewAttenuation));
                     lightColor.SetValue(light.Color);
-                    pass.Apply();
+                    if (blend > 0f)
+                        axialBlend.SetValue(blend);
+                    var lightPass = blend > 0f ? cabHeadlightPass : light.IsHeadlight ? headlightPass : pass;
+                    lightPass.Apply();
                     device.DrawUserPrimitives(PrimitiveType.TriangleList, vertices, 0, vertexCount / 3);
                 }
             }
@@ -164,8 +189,38 @@ namespace Orts.Viewer3D
             }
         }
 
+        internal static float HeadlightAxialBlend(float viewDirectionZ, bool cabView) =>
+            cabView ? 1f : MathHelper.SmoothStep(0f, 1f, (MathF.Abs(viewDirectionZ) - 0.62f) / 0.34f);
+
+        static float ViewAttenuation(FogLight light, Vector3 direction, Vector3 position)
+        {
+            if (light.Length <= 0f) return 1f;
+            float facing = Vector3.Dot(direction, position) / MathF.Max(position.Length(), 0.01f);
+            if (light.IsHeadlight)
+                return MathHelper.SmoothStep(1f, facing < 0f ? 0.55f : 0.28f, facing * facing);
+
+            // Keep side-on beams legible and soften the longer optical path when viewed along the axis.
+            float axial = MathHelper.SmoothStep(0f, 1f, (MathF.Abs(facing) - 0.32f) / 0.68f);
+            return MathHelper.Lerp(1f, 0.53f, axial);
+        }
+
+
         static float Priority(FogLight light, Vector3 cameraPosition) =>
             Vector3.DistanceSquared(light.Position, cameraPosition) / (light.Length >= LongBeamLengthM ? 5f : 1f);
+
+        readonly struct SliceEdge
+        {
+            public readonly Vector3 Start;
+            public readonly Vector3 End;
+            public readonly float InverseDepth;
+
+            public SliceEdge(Vector3 start, Vector3 end)
+            {
+                Start = start;
+                End = end;
+                InverseDepth = 1f / (end.Z - start.Z);
+            }
+        }
 
         int BuildSlices(FogLight light, Vector3 position, Vector3 direction, float nearPlane)
         {
@@ -194,6 +249,25 @@ namespace Orts.Viewer3D
             if (maxZ <= minZ)
                 return 0;
 
+            // Each slice crosses the same set of edges. Calculate their depth slopes once.
+            Span<SliceEdge> edges = stackalloc SliceEdge[12];
+            int edgeCount = 0;
+            for (int corner = 0; corner < corners.Length; corner++)
+            {
+                for (int axisBit = 1; axisBit <= 4; axisBit <<= 1)
+                {
+                    if ((corner & axisBit) != 0)
+                        continue;
+
+                    var a = corners[corner];
+                    var b = corners[corner | axisBit];
+                    if (a.Z == b.Z)
+                        continue;
+
+                    edges[edgeCount++] = a.Z < b.Z ? new SliceEdge(a, b) : new SliceEdge(b, a);
+                }
+            }
+            var intersectableEdges = edges.Slice(0, edgeCount);
             int vertexCount = 0;
             if (beam)
             {
@@ -207,21 +281,25 @@ namespace Orts.Viewer3D
                 float growthRate = MathHelper.Clamp(lensStep / growthWidth, 0.01f, 0.08f);
                 int nearSlices = (int)MathF.Ceiling(MathF.Log(1f + nearSpan / growthWidth) / growthRate);
                 int farSlices = (int)MathF.Ceiling(MathF.Log(1f + farSpan / growthWidth) / growthRate);
-                if (nearSlices + farSlices > MaxSlices)
+                // Platform lamps can appear in rows. Keep their sampling cost bounded.
+                int sliceBudget = MaxSlices;
+                if (nearSlices + farSlices > sliceBudget)
                 {
-                    nearSlices = MaxSlices * nearSlices / (nearSlices + farSlices);
-                    farSlices = MaxSlices - nearSlices;
+                    bool hasNear = nearSlices > 0, hasFar = farSlices > 0;
+                    nearSlices = Math.Clamp(sliceBudget * nearSlices / (nearSlices + farSlices),
+                        hasNear ? 1 : 0, hasFar ? sliceBudget - 1 : sliceBudget);
+                    farSlices = sliceBudget - nearSlices;
                 }
-                AppendSlices(corners, lensZ, maxZ, nearSlices, growthWidth, ref vertexCount);
-                AppendSlices(corners, lensZ, minZ, farSlices, growthWidth, ref vertexCount);
+                AppendSlices(intersectableEdges, lensZ, maxZ, nearSlices, growthWidth, ref vertexCount);
+                AppendSlices(intersectableEdges, lensZ, minZ, farSlices, growthWidth, ref vertexCount);
             }
             else
-                AppendSlices(corners, maxZ, minZ, 16, 0, ref vertexCount);
+                AppendSlices(intersectableEdges, maxZ, minZ, 16, 0, ref vertexCount);
 
             return vertexCount;
         }
 
-        void AppendSlices(ReadOnlySpan<Vector3> corners, float from, float to, int slices,
+        void AppendSlices(ReadOnlySpan<SliceEdge> edges, float from, float to, int slices,
             float growthWidth, ref int vertexCount)
         {
             float span = MathF.Abs(to - from);
@@ -241,23 +319,15 @@ namespace Orts.Viewer3D
                 step *= growth;
                 Vector2 min = new Vector2(float.PositiveInfinity);
                 Vector2 max = new Vector2(float.NegativeInfinity);
-                // Intersect the view plane with the edges of the light's bounding frustum.
-                for (int corner = 0; corner < corners.Length; corner++)
+                foreach (ref readonly var edge in edges)
                 {
-                    for (int edge = 1; edge <= 4; edge <<= 1)
-                    {
-                        if ((corner & edge) != 0)
-                            continue;
-                        var a = corners[corner];
-                        var b = corners[corner | edge];
-                        if ((a.Z < z) == (b.Z < z))
-                            continue;
+                    if (z <= edge.Start.Z || z > edge.End.Z)
+                        continue;
 
-                        var point = Vector3.Lerp(a, b, (z - a.Z) / (b.Z - a.Z));
-                        var xy = new Vector2(point.X, point.Y);
-                        min = Vector2.Min(min, xy);
-                        max = Vector2.Max(max, xy);
-                    }
+                    var point = Vector3.Lerp(edge.Start, edge.End, (z - edge.Start.Z) * edge.InverseDepth);
+                    var xy = new Vector2(point.X, point.Y);
+                    min = Vector2.Min(min, xy);
+                    max = Vector2.Max(max, xy);
                 }
 
                 if (min.X >= max.X || min.Y >= max.Y)
@@ -279,7 +349,9 @@ namespace Orts.Viewer3D
         protected override void Dispose(bool disposing)
         {
             if (disposing)
+            {
                 scatteringBlend.Dispose();
+            }
             base.Dispose(disposing);
         }
     }

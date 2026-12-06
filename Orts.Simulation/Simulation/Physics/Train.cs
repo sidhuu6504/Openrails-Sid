@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2013 by the Open Rails project.
+// COPYRIGHT 2013 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -222,6 +222,7 @@ namespace Orts.Simulation.Physics
         }
 
         public TRAINTYPE TrainType = TRAINTYPE.PLAYER;
+        public bool AIPassingHeadlightDim { get; internal set; }
 
         public float? DistanceToSignal = null;
         public List<ObjectItemInfo> SignalObjectItems;
@@ -1330,11 +1331,13 @@ namespace Orts.Simulation.Physics
             Trace.Assert(LeadLocomotive != null, "Tried to switch to non-existent loco");
             TrainCar newLead = LeadLocomotive;  // Changing LeadLocomotiveIndex also changed LeadLocomotive
             SetDPUnitIDs(true); // DP IDs must be reprocessed when lead locomotive changes
-            ((MSTSLocomotive)newLead).UsingRearCab = nextCabIndex < 0;
+            ((MSTSLocomotive)newLead).SelectDrivingCab(nextCabIndex < 0);
 
             if (oldLead != null && newLead != null && oldLead != newLead)
             {
+                int selectedCabHeadlight = newLead.Headlight;
                 newLead.CopyControllerSettings(oldLead);
+                newLead.Headlight = selectedCabHeadlight;
                 // TODO :: need to link HeadOut cameras to new lead locomotive
                 // following should do it but cannot be used due to protection level
                 // Program.Viewer.HeadOutBackCamera.SetCameraCar(Cars[LeadLocomotiveIndex]);

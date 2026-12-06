@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2012, 2013, 2014 by the Open Rails project.
+// COPYRIGHT 2012, 2013, 2014 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -89,6 +89,9 @@ namespace ORTS.Settings
             // Saved settings may still contain the previous default bindings.
             // Remap only those exact bindings when the corresponding light
             // command uses the same input. Preserve other custom bindings.
+            MigrateLegacyLightBinding(UserCommand.ControlSpeedRegulatorModeIncrease, UserCommand.ControlInactiveWhiteMarker, new UserCommandKeyInput(0x11, KeyModifiers.Shift));
+            MigrateLegacyLightBinding(UserCommand.ControlFiringRateDecrease, UserCommand.ControlInactiveRedMarker, new UserCommandKeyInput(0x13, KeyModifiers.Shift));
+            MigrateLegacyLightBinding(UserCommand.ControlAIFireOff, UserCommand.ControlInactiveHeadlight, new UserCommandKeyInput(0x23, KeyModifiers.Control));
             MigrateLegacyLightBinding(UserCommand.ControlFireboxOpen, UserCommand.ControlFlasherLight, new UserCommandKeyInput(0x21));
             MigrateLegacyLightBinding(UserCommand.ControlFireShovelFull, UserCommand.ControlRedMarker, new UserCommandKeyInput(0x13, KeyModifiers.Control));
             MigrateLegacyLightBinding(UserCommand.ControlPantograph3, UserCommand.ControlPantoSpark, new UserCommandKeyInput(0x19, KeyModifiers.Control));
@@ -370,7 +373,7 @@ namespace ORTS.Settings
             Commands[(int)UserCommand.CameraZoomIn] = new UserCommandModifiableKeyInput(0x49, Commands[(int)UserCommand.CameraMoveFast], Commands[(int)UserCommand.CameraMoveSlow]);
             Commands[(int)UserCommand.CameraZoomOut] = new UserCommandModifiableKeyInput(0x51, Commands[(int)UserCommand.CameraMoveFast], Commands[(int)UserCommand.CameraMoveSlow]);
             Commands[(int)UserCommand.ControlAIFireOn] = new UserCommandKeyInput(0x23, KeyModifiers.Alt);
-            Commands[(int)UserCommand.ControlAIFireOff] = new UserCommandKeyInput(0x23, KeyModifiers.Control);
+            Commands[(int)UserCommand.ControlAIFireOff] = new UserCommandKeyInput(0x23, KeyModifiers.Control | KeyModifiers.Shift);
             Commands[(int)UserCommand.ControlAIFireReset] = new UserCommandKeyInput(0x23, KeyModifiers.Control | KeyModifiers.Alt);
             Commands[(int)UserCommand.ControlAlerter] = new UserCommandKeyInput(0x2C);
             Commands[(int)UserCommand.ControlBackwards] = new UserCommandKeyInput(0x1F);
@@ -422,7 +425,7 @@ namespace ORTS.Settings
             Commands[(int)UserCommand.ControlFireboxOpen] = new UserCommandKeyInput(0x21, KeyModifiers.Alt);
             Commands[(int)UserCommand.ControlFireShovelFull] = new UserCommandKeyInput(0x13, KeyModifiers.Control | KeyModifiers.Alt);
             Commands[(int)UserCommand.ControlFiring] = new UserCommandKeyInput(0x21, KeyModifiers.Control);
-            Commands[(int)UserCommand.ControlFiringRateDecrease] = new UserCommandKeyInput(0x13, KeyModifiers.Shift);
+            Commands[(int)UserCommand.ControlFiringRateDecrease] = new UserCommandKeyInput(0x13, KeyModifiers.Alt | KeyModifiers.Shift);
             Commands[(int)UserCommand.ControlFiringRateIncrease] = new UserCommandKeyInput(0x13);
             Commands[(int)UserCommand.ControlForwards] = new UserCommandKeyInput(0x11);
             Commands[(int)UserCommand.ControlGearDown] = new UserCommandKeyInput(0x12, KeyModifiers.Shift);
@@ -488,13 +491,16 @@ namespace ORTS.Settings
             // Independent light controls; names match UserCommand.cs.
             Commands[(int)UserCommand.ControlWhiteMarker] = new UserCommandKeyInput(0x11, KeyModifiers.Control);
             Commands[(int)UserCommand.ControlRedMarker] = new UserCommandKeyInput(0x13, KeyModifiers.Control);
+            Commands[(int)UserCommand.ControlInactiveWhiteMarker] = new UserCommandKeyInput(0x11, KeyModifiers.Shift);
+            Commands[(int)UserCommand.ControlInactiveRedMarker] = new UserCommandKeyInput(0x13, KeyModifiers.Shift);
+            Commands[(int)UserCommand.ControlInactiveHeadlight] = new UserCommandKeyInput(0x23, KeyModifiers.Control);
             Commands[(int)UserCommand.ControlFlasherLight] = new UserCommandKeyInput(0x21);
             Commands[(int)UserCommand.ControlPantoSpark] = new UserCommandKeyInput(0x19, KeyModifiers.Control);
             Commands[(int)UserCommand.ControlTorchSignal] = new UserCommandKeyInput(0x14, KeyModifiers.Control);
             Commands[(int)UserCommand.ControlDepartureSignal] = new UserCommandKeyInput(0x14, KeyModifiers.Shift);
 
             // Cruise Control
-            Commands[(int)UserCommand.ControlSpeedRegulatorModeIncrease] = new UserCommandKeyInput(0x11, KeyModifiers.Shift);
+            Commands[(int)UserCommand.ControlSpeedRegulatorModeIncrease] = new UserCommandKeyInput(0x11, KeyModifiers.Alt | KeyModifiers.Shift);
             Commands[(int)UserCommand.ControlSpeedRegulatorModeDecrease] = new UserCommandKeyInput(0x1F, KeyModifiers.Shift);
             Commands[(int)UserCommand.ControlSpeedRegulatorMaxAccelerationIncrease] = new UserCommandKeyInput(0x20, KeyModifiers.Control | KeyModifiers.Shift);
             Commands[(int)UserCommand.ControlSpeedRegulatorMaxAccelerationDecrease] = new UserCommandKeyInput(0x1E, KeyModifiers.Control | KeyModifiers.Shift);

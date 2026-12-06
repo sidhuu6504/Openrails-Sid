@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -837,8 +837,15 @@ namespace Orts.Simulation
         /// elapsedClockSeconds represents the time since the last call to Simulator.Update
         /// Executes in the UpdaterProcess thread.
         /// </summary>
+        readonly AIPassingEffects aiPassingEffects = new AIPassingEffects();
+
         [CallOnThread("Updater")]
-        public void Update(float elapsedClockSeconds, float updateDurationSeconds)
+
+        public void Update(float elapsedClockSeconds, float updateDurationSeconds) =>
+            Update(elapsedClockSeconds, updateDurationSeconds, false);
+
+        [CallOnThread("Updater")]
+        public void Update(float elapsedClockSeconds, float updateDurationSeconds, bool isNight)
         {
             // Advance the times.
             GameTime += elapsedClockSeconds;
@@ -940,6 +947,8 @@ namespace Orts.Simulation
                     AI.ActivityUpdate(elapsedClockSeconds);
                 }
             }
+
+            aiPassingEffects.Update(Trains, PlayerLocomotive, elapsedClockSeconds, isNight);
 
             if (LevelCrossings != null)
             {

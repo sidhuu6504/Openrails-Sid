@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017 by the Open Rails project.
 //
 // This file is part of Open Rails.
 //
@@ -789,7 +789,9 @@ namespace Orts.Viewer3D
             // auto save
             if (Simulator.Settings.AutoSaveActive && RealTime > AutoSaveDueAt && !Simulator.Paused)
             {
+                var saveStarted = Stopwatch.GetTimestamp();
                 GameStateRunActivity.Save();
+                frame.UpdateTimes.AutoSave = Stopwatch.GetTimestamp() - saveStarted;
                 AutoSaveDueAt = RealTime + Simulator.Settings.AutoSaveInterval * 60;
             }
 
@@ -810,7 +812,10 @@ namespace Orts.Viewer3D
                 (Camera as TrackingCamera).SwapCameras();
             }
             float updaterTimeS = UpdaterProcess.Profiler.Wall.Value / 100.0f * elapsedTime.ClockSeconds; // Let simulator know how long updates are taking
-            Simulator.Update(elapsedTime.ClockSeconds, updaterTimeS);
+            float solarHeight = Settings.UseMSTSEnv ? World.MSTSSky.mstsskysolarDirection.Y : World.Sky.SolarDirection.Y;
+            var simulationStarted = Stopwatch.GetTimestamp();
+            Simulator.Update(elapsedTime.ClockSeconds, updaterTimeS, solarHeight < 0);
+            frame.UpdateTimes.Simulation = Stopwatch.GetTimestamp() - simulationStarted;
             if (PlayerLocomotive.Train.BrakingTime == -2) // We just had a wagon with stuck brakes
             {
                 LoadDefectCarSound(PlayerLocomotive.Train.Cars[-(int)PlayerLocomotive.Train.ContinuousBrakingTime], "BrakesStuck.sms");
@@ -909,6 +914,7 @@ namespace Orts.Viewer3D
 
             Simulator.ActiveMovingTable = FindActiveMovingTable();
 
+            var preparationStarted = Stopwatch.GetTimestamp();
             frame.PrepareFrame(this);
             Camera.PrepareFrame(frame, elapsedTime);
             frame.PrepareFrame(elapsedTime);
@@ -923,6 +929,7 @@ namespace Orts.Viewer3D
                 OutOfFocusWindow.Visible = !this.Game.IsActive;
 
             WindowManager.PrepareFrame(frame, elapsedTime);
+            frame.UpdateTimes.Prepare = Stopwatch.GetTimestamp() - preparationStarted;
 
             SwitchPanelModule.SendSwitchPanelIfChanged();
             

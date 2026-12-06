@@ -45,6 +45,7 @@ float4   Fog;  // rgb = color of fog; a = reciprocal of distance from camera, ev
 			   // normal color; FogDepth = FogStart, i.e. FogEnd = 2 * FogStart.
 float4   LightVector_ZFar;  // xyz = direction vector to sun (world), w = z-far distance
 float4   HeadlightPosition;     // xyz = position; w = lighting fading.
+float3   CabHeadlightView;
 float    HeadlightFogExtinction; // base-2 attenuation per metre
 float4   HeadlightDirection;    // xyz = normalized direction (length = distance to light); w = 0.5 * (1 - min dot product).
 float    HeadlightRcpDistance;  // reciprocal length = reciprocal distance to light
@@ -53,6 +54,7 @@ float4   HeadlightColor;        // rgba = color
 #define MAX_PROJECTED_LIGHTS 128
 // Signal illumination has its own budget and controls; the 128 loco slots are unchanged.
 #define MAX_SIGNAL_CAST_LIGHTS 32
+
 int SignalCastLightCount;
 int SignalCastReceiver; // 0 scenery, 1 signal housing, 2 passenger coach
 float4 SignalCastLightPositions[MAX_SIGNAL_CAST_LIGHTS]; // xyz position, w reciprocal range
@@ -60,14 +62,14 @@ float4 SignalCastLightDirections[MAX_SIGNAL_CAST_LIGHTS]; // xyz horizontal lens
 float4 SignalCastLightColors[MAX_SIGNAL_CAST_LIGHTS]; // rgb aspect, a intensity * fade
 int ProjectedLightCount;
 float4 ProjectedLightPositions[MAX_PROJECTED_LIGHTS]; // xyz position, w reciprocal range (negative for headlights)
-float4 ProjectedLightDirections[MAX_PROJECTED_LIGHTS]; // xyz direction, w cone softness
+float4 ProjectedLightDirections[MAX_PROJECTED_LIGHTS]; // xyz direction, w cone softness or negative inverse spill radius
 float4 ProjectedLightColors[MAX_PROJECTED_LIGHTS]; // rgb color, a fade and daylight intensity
 float2   Overcast;      // Lower saturation & brightness when overcast. x = FullBrightness, y = HalfBrightness
 float4 FogMedium;
 float LightningFlash;
 float3 LightningTint;
 float4 LightningVolume; // xyz: cloud light origin, w: reciprocal spread radius
-float3   ViewerPos;     // Viewer's world coordinates.
+float3 ViewerPos; // World-space camera position.
 float    ImageTextureIsNight;
 float    NightColorModifier;
 float    HalfNightColorModifier;
@@ -665,6 +667,7 @@ float3 CalculatePBRLight(float3 L, float3 V, float3 N, float3 albedo, float roug
 // Forward/downward lamp beam. Analytic hood cutoff, not mesh shadow-map occlusion.
 #include "SunriseFog.fxh"
 
+
 void _PSApplySignalCastLights(inout float3 Color, in float3 OriginalColor, in VERTEX_OUTPUT In)
 {
     bool isHousing = SignalCastReceiver == 1;
@@ -746,6 +749,27 @@ void _PSApplyHeadlights(inout float3 Color, in float3 OriginalColor, in VERTEX_O
         for (int i = 0; i < min(ProjectedLightCount, MAX_PROJECTED_LIGHTS); ++i)
         {
             float3 lightToPixel = worldPosition - ProjectedLightPositions[i].xyz;
+            float aperture = ProjectedLightDirections[i].w;
+            if (aperture < 0)
+            {
+                // Short, diffuse transfer on an outward-facing wagon or locomotive end panel.
+                // Depth follows the plane of the receiving face, including on curves and gradients.
+                float3 faceNormal = ProjectedLightDirections[i].xyz;
+                float depth = dot(lightToPixel, faceNormal);
+                float3 across = lightToPixel - depth * faceNormal;
+                across.y *= 1.10f;
+                float radiusSquared = dot(across, across) * aperture * aperture;
+                if (depth > -0.40f && depth < 0.46f && radiusSquared < 1)
+                {
+                    float facing = smoothstep(0.12f, 0.76f, dot(N, faceNormal));
+                    float core = 1 - smoothstep(0.36f, 0.52f, radiusSquared);
+                    float edge = lerp(0.20f, 1.0f, core) * (1 - smoothstep(0.48f, 1.0f, radiusSquared));
+                    float face = smoothstep(-0.40f, -0.14f, depth) * (1 - smoothstep(0.18f, 0.46f, depth));
+                    float4 spill = ProjectedLightColors[i];
+                    Color += spill.rgb * (spill.a * edge * face * facing * 0.65f) * OriginalColor;
+                }
+                continue;
+            }
             float distanceToLight = length(lightToPixel);
             float signedRange = ProjectedLightPositions[i].w;
             float reciprocalRange = abs(signedRange);
@@ -755,17 +779,34 @@ void _PSApplyHeadlights(inout float3 Color, in float3 OriginalColor, in VERTEX_O
                 float3 ray = lightToPixel / max(distanceToLight, 0.0001f);
                 float coneDot = dot(ray, ProjectedLightDirections[i].xyz);
                 float minDot = 1.0f - 2.0f * ProjectedLightDirections[i].w;
-                if (coneDot > minDot)
+                float cabFacing = signedRange < 0
+                    ? smoothstep(0.57f, 0.91f, dot(CabHeadlightView, ProjectedLightDirections[i].xyz)) : 0;
+                // The forward cab view needs a broad, low-contrast edge, including outside the authored cone.
+                float outerDot = minDot - (1.0f - minDot) * 1.65f * cabFacing;
+                if (coneDot > outerDot)
                 {
-                    float falloff = saturate((coneDot - minDot) / max(1.0f - minDot, 0.0001f))
-                        * saturate(1.0f - distanceRatio * distanceRatio);
+                    float angularFade = saturate((coneDot - minDot) / max(1.0f - minDot, 0.0001f));
+                    float rangeFade = saturate(1.0f - distanceRatio * distanceRatio);
+                    float falloff = angularFade * rangeFade;
+                    float3 tint = ProjectedLightColors[i].rgb;
                     if (signedRange < 0)
-                        falloff *= WorldFogTransmission(distanceToLight, FogMedium) *
-                            exp2(-HeadlightFogExtinction * distanceToLight);
+                    {
+                        if (cabFacing > 0)
+                        {
+                            float cabSpread = smoothstep(outerDot, 1.0f, coneDot);
+                            float cabRange = 1.0f - smoothstep(0.28f, 1.0f, distanceRatio);
+                            falloff = lerp(falloff, cabSpread * cabRange, cabFacing);
+                            // Keep the bulb tint in the core and blend the outer spill into the surrounding mist.
+                            float fringe = cabFacing * (1.0f - angularFade);
+                            float luminance = dot(tint, float3(0.2126f, 0.7152f, 0.0722f));
+                            tint = lerp(tint, luminance.xxx, 0.65f * fringe);
+                        }
+                        falloff *= WorldFogTransmission(distanceToLight, FogMedium) * exp2(-HeadlightFogExtinction * distanceToLight);
+                    }
                     else
                         falloff *= LocalFogTransmission(distanceToLight, FogMedium);
                     float scale = reciprocalRange < 0.02f ? intensity : intensity * 0.15f;
-                    float3 lightColor = ProjectedLightColors[i].rgb * (ProjectedLightColors[i].a * falloff) * scale;
+                    float3 lightColor = tint * (ProjectedLightColors[i].a * falloff) * scale;
                     Color += CalculatePBRLight(normalize(-ray + N * 0.20f), V, N, OriginalColor,
                         roughness, 0.0f, lightColor, MAT_TRAIN_AND_OBJECTS);
                 }
@@ -1184,6 +1225,7 @@ float3 CompositeCabRain(float3 shadedGlass, CabRainOptics rain)
         / max(rain.CombinedAlpha, 0.0001f);
 }
 
+
 float4 PSImage(uniform bool ShaderModel3, uniform bool ClampTexCoords, in VERTEX_OUTPUT In) : COLOR0
 {
 	const float FullBrightness = 1.0;
@@ -1362,7 +1404,8 @@ float4 PSFullBright(in VERTEX_OUTPUT In) : COLOR0
 	// No specular effect for full-bright.
 	// No overcast effect for full-bright.
 	// No night-time effect for full-bright.
-	// Headlights effect use original Color.
+	if (ImageTextureIsNight < 0.5f && max(Color.r, max(Color.g, Color.b)) < 0.92f)
+    // Headlights effect use original Color.
 	_PSApplyHeadlights(litColor, Color.rgb, In, .8f, 8.0f);
 	_PSApplySignalCastLights(litColor, Color.rgb, In);
 	// And fogging is last.

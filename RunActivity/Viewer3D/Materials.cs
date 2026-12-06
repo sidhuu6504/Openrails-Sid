@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -273,6 +273,8 @@ namespace Orts.Viewer3D
         internal readonly CabInteriorLightShader CabInteriorLights;
         public readonly ShadowMapShader ShadowMapShader;
         public readonly SkyShader SkyShader;
+        internal Color SceneFogColor { get; private set; }
+        internal float SceneFogDepth { get; private set; } = 10000f;
         public readonly DebugShader DebugShader;
         public readonly CabShader CabShader;
 
@@ -566,10 +568,15 @@ namespace Orts.Viewer3D
                 var light = projectedCandidates[i];
                 // The sign identifies headlights whose cast travels through the fog.
                 float reciprocalRange = 1f / light.Distance;
-                if (light.IsHeadlight && SceneryShader.SupportsHeadlightFog)
-                    reciprocalRange = -reciprocalRange;
+                if (light.IsHeadlight)
+                {
+                    light.Color.W *= LightViewer.HeadlightCastScale;
+                    if (SceneryShader.SupportsHeadlightFog)
+                        reciprocalRange = -reciprocalRange;
+                }
                 projectedPositions[i] = new Vector4(light.Position, reciprocalRange);
-                projectedDirections[i] = new Vector4(light.Direction, 0.5f * (1 - light.MinDotProduct));
+                projectedDirections[i] = new Vector4(light.Direction,
+                    light.IsCoupledSpill ? -reciprocalRange : 0.5f * (1 - light.MinDotProduct));
                 projectedColors[i] = light.Color;
             }
             // Always upload the count, including zero, to clear lights after switching trains.
@@ -611,7 +618,7 @@ namespace Orts.Viewer3D
 
             SceneryShader.SetLightVector_ZFar(sunDirection, Viewer.Settings.ViewingDistance);
             float visibility = frame.FogVisibilityM;
-            SceneryShader.SetHeadlightFog(frame.FogMedium.Y);
+            SceneryShader.SetHeadlightFog(frame.FogMedium.Y, frame.CabHeadlightView);
             UpdateSignalCastLights();
 
             if (SceneryShader.SupportsProjectedLights)
@@ -684,6 +691,8 @@ namespace Orts.Viewer3D
             fogColor = Color.Lerp(fogColor, new Color(new Vector3(stormGrey)), storm);
             // Even at maximum night fog, leave some contrast in the first few metres.
             float sceneFogDepth = MathHelper.Lerp(visibility, MathF.Max(visibility, 28f), 1f - daylight);
+            SceneFogColor = fogColor;
+            SceneFogDepth = sceneFogDepth;
             SceneryShader.Overcast = overcast;
             var lightning = frame.Lightning;
             SceneryShader.Parameters["LightningFlash"]?.SetValue(lightning.Brightness);
@@ -1201,6 +1210,8 @@ namespace Orts.Viewer3D
         IEnumerator<EffectPass> ShaderPassesShadowMapBlocker;
         IEnumerator<EffectPass> ShaderPasses;
         IEnumerator<EffectPass> ShaderPassesBlur;
+        readonly EffectPass uninstancedCasterPass;
+        readonly EffectPass uninstancedBlockerPass;
         VertexBuffer BlurVertexBuffer;
         Mode currentMode;
         bool useOwners;
@@ -1222,6 +1233,13 @@ namespace Orts.Viewer3D
         public ShadowMapMaterial(Viewer viewer)
             : base(viewer, null)
         {
+            foreach (var technique in Viewer.MaterialManager.ShadowMapShader.Techniques)
+            {
+                if (technique.Name == "ShadowMapUninstanced")
+                    uninstancedCasterPass = technique.Passes[0];
+                else if (technique.Name == "ShadowMapBlockerUninstanced")
+                    uninstancedBlockerPass = technique.Passes[0];
+            }
             var shadowMapResolution = Viewer.Settings.ShadowMapResolution;
             BlurVertexBuffer = new VertexBuffer(Viewer.RenderProcess.GraphicsDevice, typeof(VertexPositionTexture), 4, BufferUsage.WriteOnly);
             BlurVertexBuffer.SetData(new[] {
@@ -1261,10 +1279,21 @@ namespace Orts.Viewer3D
                     var doubleSided = isWire || item.Material is SceneryMaterial scenery && scenery.DoubleSidedShadow;
                     graphicsDevice.RasterizerState = currentMode == Mode.Blocker ? RasterizerState.CullClockwise :
                         doubleSided || currentMode == Mode.Forest ? RasterizerState.CullNone : RasterizerState.CullCounterClockwise;
-                    shader.SetData(ref wvp, item.Material.GetShadowTexture());
-                    shader.SetCaster(item.ShadowOwner, isWire ? wireExpansion : 0f, useOwners,
-                        item.Material is SceneryMaterial surface ? surface.ShadowAlphaCutoff : 0.5f);
-                    ShaderPasses.Current.Apply();
+                    var shadowTexture = item.Material.GetShadowTexture();
+                    shader.SetData(ref wvp, shadowTexture);
+                    float alphaCutoff = item.Material is SceneryMaterial surface ? surface.ShadowAlphaCutoff : 0.5f;
+                    shader.SetCaster(item.ShadowOwner, isWire ? wireExpansion : 0f, useOwners, alphaCutoff);
+                    // These concrete primitives bind the shared identity instance matrix.
+                    var primitiveType = item.RenderPrimitive.GetType();
+                    var pass = ShaderPasses.Current;
+                    if (primitiveType == typeof(ShapePrimitive) || primitiveType == typeof(TerrainPrimitive))
+                    {
+                        if (currentMode == Mode.Normal)
+                            pass = uninstancedCasterPass ?? pass;
+                        else if (currentMode == Mode.Blocker)
+                            pass = uninstancedBlockerPass ?? pass;
+                    }
+                    pass.Apply();
                     // SamplerStates can only be set after the ShaderPasses.Current.Apply().
                     graphicsDevice.SamplerStates[0] = item.Material.GetShadowTextureAddressMode();
                     item.RenderPrimitive.Draw(graphicsDevice);

@@ -87,12 +87,12 @@ struct VERTEX_OUTPUT_BLUR
 
 ////////////////////    V E R T E X   S H A D E R S    /////////////////////////
 
-VERTEX_OUTPUT VSShadowMap(in VERTEX_INPUT In)
+VERTEX_OUTPUT ShadowMapVertex(in VERTEX_INPUT In, bool useInstanceTransform)
 {
 	VERTEX_OUTPUT Out = (VERTEX_OUTPUT)0;
 
 	float instanceIndex = 0;
-	if (determinant(In.Instance) != 0) {
+	if (useInstanceTransform && determinant(In.Instance) != 0) {
 		instanceIndex = In.Instance[3][3];
 		In.Instance[3][3] = 1;
 		In.Position = mul(In.Position, transpose(In.Instance));
@@ -105,6 +105,16 @@ VERTEX_OUTPUT VSShadowMap(in VERTEX_INPUT In)
 	Out.TexCoord_Depth.w = instanceIndex > 1 ? instanceIndex - 1 : Caster.x;
 
 	return Out;
+}
+
+VERTEX_OUTPUT VSShadowMap(in VERTEX_INPUT In)
+{
+	return ShadowMapVertex(In, true);
+}
+
+VERTEX_OUTPUT VSShadowMapUninstanced(in VERTEX_INPUT In)
+{
+	return ShadowMapVertex(In, false);
 }
 
 VERTEX_OUTPUT VSShadowMapForest(in VERTEX_INPUT_FOREST In)
@@ -193,6 +203,14 @@ technique ShadowMap {
 	}
 }
 
+// These draws bind the shared identity instance, so the per-vertex instance work is redundant.
+technique ShadowMapUninstanced {
+	pass p0 {
+		VertexShader = compile vs_4_0_level_9_1 VSShadowMapUninstanced();
+		PixelShader = compile ps_4_0_level_9_1 PSShadowMap();
+	}
+}
+
 technique ShadowMapForest {
 	pass Pass_0 {
 		VertexShader = compile vs_4_0_level_9_1 VSShadowMapForest();
@@ -203,6 +221,13 @@ technique ShadowMapForest {
 technique ShadowMapBlocker {
 	pass Pass_0 {
 		VertexShader = compile vs_4_0_level_9_1 VSShadowMap();
+		PixelShader = compile ps_4_0_level_9_1 PSShadowMapBlocker();
+	}
+}
+
+technique ShadowMapBlockerUninstanced {
+	pass p0 {
+		VertexShader = compile vs_4_0_level_9_1 VSShadowMapUninstanced();
 		PixelShader = compile ps_4_0_level_9_1 PSShadowMapBlocker();
 	}
 }
