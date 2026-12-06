@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
+// COPYRIGHT 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -119,7 +119,7 @@ namespace Orts.Viewer3D
                 lastIndex = Primitive.TrProfile.LODs.Count - 1;
             }
             var shadowOwner = RenderFrame.ShadowOwnerFor(WorldPosition);
-            var flags = Primitive is WirePrimitive ? ShapeFlags.Wire : ShapeFlags.None;
+            var flags = Primitive is WirePrimitive ? ShapeFlags.Wire : ShapeFlags.Track;
             while (lodIndex <= lastIndex)
             {
                 lod = (LOD)Primitive.TrProfile.LODs[lodIndex];

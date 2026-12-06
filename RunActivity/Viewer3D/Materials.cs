@@ -251,6 +251,8 @@ namespace Orts.Viewer3D
     [CallOnThread("Loader")]
     public class SharedMaterialManager
     {
+        internal readonly RenderFrame.WaterReflectionCapture RiverReflection = new RenderFrame.WaterReflectionCapture();
+        internal readonly RenderFrame.WaterReflectionCapture PuddleReflection = new RenderFrame.WaterReflectionCapture();
         readonly Viewer Viewer;
         IDictionary<(string, string, int, float, Effect), Material> Materials = new Dictionary<(string, string, int, float, Effect), Material>();
         IDictionary<(string, string, int, float, Effect), bool> MaterialMarks = new Dictionary<(string, string, int, float, Effect), bool>();
@@ -273,6 +275,9 @@ namespace Orts.Viewer3D
         internal readonly CabInteriorLightShader CabInteriorLights;
         public readonly ShadowMapShader ShadowMapShader;
         public readonly SkyShader SkyShader;
+        internal readonly WaterShader WaterShader;
+        internal readonly Texture2D WaterNormalTexture;
+        internal bool RenderingWaterReflection { get; set; }
         internal Color SceneFogColor { get; private set; }
         internal float SceneFogDepth { get; private set; } = 10000f;
         public readonly DebugShader DebugShader;
@@ -319,6 +324,12 @@ namespace Orts.Viewer3D
             }
             ShadowMapShader = new ShadowMapShader(viewer.RenderProcess.GraphicsDevice);
             SkyShader = new SkyShader(viewer.RenderProcess.GraphicsDevice);
+            if (viewer.RenderProcess.GraphicsDevice.GraphicsProfile == GraphicsProfile.HiDef)
+            {
+                WaterShader = new WaterShader(viewer.RenderProcess.GraphicsDevice);
+                WaterNormalTexture = SharedTextureManager.LoadInternal(viewer.RenderProcess.GraphicsDevice,
+                    Path.Combine(viewer.ContentPath, "WaterNormal.png"));
+            }
             DebugShader = new DebugShader(viewer.RenderProcess.GraphicsDevice);
             CabShader = new CabShader(viewer.RenderProcess.GraphicsDevice, Vector4.One, Vector4.One, Vector3.One, Vector3.One);
 
@@ -619,6 +630,8 @@ namespace Orts.Viewer3D
             SceneryShader.SetLightVector_ZFar(sunDirection, Viewer.Settings.ViewingDistance);
             float visibility = frame.FogVisibilityM;
             SceneryShader.SetHeadlightFog(frame.FogMedium.Y, frame.CabHeadlightView);
+            SceneryShader.SetWetWeather(new Vector4(frame.RainStrength, (float)(Viewer.RealTime % 3600.0),
+                (Viewer.Camera.TileX & 15) * 2048, -(Viewer.Camera.TileZ & 15) * 2048));
             UpdateSignalCastLights();
 
             if (SceneryShader.SupportsProjectedLights)
@@ -875,6 +888,14 @@ namespace Orts.Viewer3D
         readonly float MipMapBias;
         protected Texture2D Texture;
         private readonly string TexturePath;
+        readonly bool wetGround;
+
+        internal float WetSurfaceKind(ShapeFlags flags) =>
+            (flags & ShapeFlags.Interior) != 0 ? 0f :
+            (flags & ShapeFlags.Train) != 0 ? 1f :
+            (flags & ShapeFlags.Track) != 0 ? 2f :
+            (flags & ShapeFlags.PlatformSurface) != 0 ? 5f :
+            wetGround || (flags & ShapeFlags.WetGround) != 0 ? 3f : 0f;
         protected Texture2D NightTexture;
         byte AceAlphaBits;   // the number of bits in the ace file's alpha channel 
         IEnumerator<EffectPass> ShaderPassesDarkShade;
@@ -896,6 +917,7 @@ namespace Orts.Viewer3D
             Options = options;
             MipMapBias = mipMapBias;
             TexturePath = texturePath;
+            wetGround = StaticShape.IsWetGroundPath(texturePath);
             Texture = SharedMaterialManager.MissingTexture;
             NightTexture = SharedMaterialManager.MissingTexture;
             // <CSComment> if "trainset" is in the path (true for night textures for 3DCabs) deferred load of night textures is disabled 
@@ -1089,6 +1111,8 @@ namespace Orts.Viewer3D
                     shader.SetMatrix(item.XNAMatrix, ref XNAViewMatrix, ref XNAProjectionMatrix);
                     shader.ZBias = item.RenderPrimitive.ZBias;
                     shader.SetSignalCastReceiver(item.Flags);
+                    shader.SetWetSurface(!Viewer.MaterialManager.RenderingWaterReflection && item.RainDraw == null
+                        ? WetSurfaceKind(item.Flags) : 0f);
                     shader.SetShadowReceiver(item.ShadowOwner, (item.Flags & ShapeFlags.Train) != 0 && CastsShadow);
                     shader.Parameters["CabRainPaneCount"]?.SetValue(0);
                     if (item.RainDraw is CabRain.DrawState rain && GetBlending() && !graphicsDevice.DepthStencilState.DepthBufferWriteEnable)
@@ -1110,6 +1134,7 @@ namespace Orts.Viewer3D
                 }
             }
             shader.SetSignalCastReceiver(ShapeFlags.None);
+            shader.SetWetSurface(0f);
             shader.SetShadowReceiver(0);
             shader.Parameters["CabRainPaneCount"]?.SetValue(0);
         }

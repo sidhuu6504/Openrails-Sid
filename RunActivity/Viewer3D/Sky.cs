@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009 - 2023 by the Open Rails project.
+// COPYRIGHT 2009 - 2023 by the Open Rails project.
 //
 // This file is part of Open Rails.
 //
@@ -411,7 +411,8 @@ namespace Orts.Viewer3D
             SkyShader.CurrentTechnique = SkyShader.Techniques["Moon"];
             Viewer.World.Sky.Primitive.Element = SkyPrimitive.SkyElement.Moon;
             graphicsDevice.BlendState = BlendState.NonPremultiplied;
-            graphicsDevice.RasterizerState = RasterizerState.CullClockwise;
+            graphicsDevice.RasterizerState = Viewer.MaterialManager.RenderingWaterReflection
+                ? RasterizerState.CullCounterClockwise : RasterizerState.CullClockwise;
 
             ShaderPassesMoon.Reset();
             while (ShaderPassesMoon.MoveNext())
@@ -428,7 +429,8 @@ namespace Orts.Viewer3D
             // Clouds
             SkyShader.CurrentTechnique = cloudTechnique;
             Viewer.World.Sky.Primitive.Element = SkyPrimitive.SkyElement.Clouds;
-            graphicsDevice.RasterizerState = RasterizerState.CullCounterClockwise;
+            graphicsDevice.RasterizerState = Viewer.MaterialManager.RenderingWaterReflection
+                ? RasterizerState.CullClockwise : RasterizerState.CullCounterClockwise;
 
             ShaderPassesClouds.Reset();
             while (ShaderPassesClouds.MoveNext())

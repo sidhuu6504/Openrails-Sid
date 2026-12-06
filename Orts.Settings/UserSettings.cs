@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009 - 2024 by the Open Rails project.
+// COPYRIGHT 2009 - 2024 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -182,6 +182,20 @@ namespace ORTS.Settings
         public int DayAmbientLight { get; set; }
         [Default(AntiAliasingMethod.MSAA2x)]
         public int AntiAliasing { get; set; }
+
+        [Default(35)]
+        public int SceneReflectionIntensity { get; set; }
+
+        [Default(true)]
+        public bool WetReflections { get; set; }
+
+        [Default(true)]
+        public bool PlatformPuddles { get; set; }
+
+        public float GetWetReflectionStrength() => WetReflections ? Math.Clamp(SceneReflectionIntensity / 100f, 0f, 1f) : 0f;
+
+        [Default(true)]
+        public bool SceneEdgeAntialiasing { get; set; }
 
         // Simulation settings:
         [Default(false)]

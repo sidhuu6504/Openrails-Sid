@@ -1,4 +1,4 @@
-﻿namespace Menu
+namespace Menu
 {
     partial class OptionsForm
     {
@@ -72,6 +72,7 @@
             this.labelSoundDetailLevel = new System.Windows.Forms.Label();
             this.numericSoundDetailLevel = new System.Windows.Forms.NumericUpDown();
             this.tabPageVideo = new System.Windows.Forms.TabPage();
+            this.tabPageSceneEffects = new System.Windows.Forms.TabPage();
             this.pbViewingFOV = new System.Windows.Forms.PictureBox();
             this.labelDefaultDetail = new System.Windows.Forms.Label();
             this.pbLODBias = new System.Windows.Forms.PictureBox();
@@ -415,6 +416,7 @@
             this.tabOptions.Controls.Add(this.tabPageGeneral);
             this.tabOptions.Controls.Add(this.tabPageAudio);
             this.tabOptions.Controls.Add(this.tabPageVideo);
+            this.tabOptions.Controls.Add(this.tabPageSceneEffects);
             this.tabOptions.Controls.Add(this.tabPageSimulation);
             this.tabOptions.Controls.Add(this.tabPageKeyboard);
             this.tabOptions.Controls.Add(this.tabPageRailDriver);
@@ -3177,6 +3179,7 @@
         private System.Windows.Forms.Label label5;
         private System.Windows.Forms.TabPage tabPageAudio;
         private System.Windows.Forms.TabPage tabPageVideo;
+        private System.Windows.Forms.TabPage tabPageSceneEffects;
         private System.Windows.Forms.NumericUpDown numericSoundVolumePercent;
         private System.Windows.Forms.Label labelSoundVolume;
         private System.Windows.Forms.Label labelSoundDetailLevel;

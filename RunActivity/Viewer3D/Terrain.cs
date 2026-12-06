@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -531,6 +531,7 @@ namespace Orts.Viewer3D
             shader.ImageTexture = PatchTexture;
             shader.OverlayTexture = PatchTextureOverlay;
             shader.OverlayScale = OverlayScale;
+            shader.SetWetSurface(!Viewer.MaterialManager.RenderingWaterReflection && this is not TerrainSharedDistantMountain ? 4f : 0f);
 
             graphicsDevice.BlendState = BlendState.NonPremultiplied;
         }
@@ -557,6 +558,7 @@ namespace Orts.Viewer3D
 
         public override void ResetState(GraphicsDevice graphicsDevice)
         {
+            Viewer.MaterialManager.SceneryShader.SetWetSurface(0f);
             graphicsDevice.BlendState = BlendState.Opaque;
         }
 

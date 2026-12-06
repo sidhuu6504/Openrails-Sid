@@ -68,8 +68,26 @@ float2   Overcast;      // Lower saturation & brightness when overcast. x = Full
 float4 FogMedium;
 float LightningFlash;
 float3 LightningTint;
+float WetSurfaceKind;
+float PlatformPuddlesEnabled;
+float WetReflectionStrength;
+float2 WetReflectionTexelSize;
+float SceneReflectionGeometryEnabled;
+float4 WetWeather; // rain, time, route tile origin in XZ
+float4x4 WetReflectionProjection;
+float2 WetReflectionPlane; // representative ground height, capture available
+texture WetReflectionMap;
+sampler WetReflectionSampler = sampler_state
+{
+    Texture = (WetReflectionMap);
+    MinFilter = Linear;
+    MagFilter = Linear;
+    MipFilter = Linear;
+    AddressU = Clamp;
+    AddressV = Clamp;
+};
 float4 LightningVolume; // xyz: cloud light origin, w: reciprocal spread radius
-float3 ViewerPos; // World-space camera position.
+float3   ViewerPos;     // Viewer's world coordinates.
 float    ImageTextureIsNight;
 float    NightColorModifier;
 float    HalfNightColorModifier;
@@ -192,6 +210,7 @@ struct VERTEX_OUTPUT
 	float4 LightDir_Fog : TEXCOORD3; // light dir x, y, z; fog fade
 	float4 Shadow       : TEXCOORD4; // Level9_1<shadow map texture and depth x, y, z> Level9_3<abs position x, y, z, w>
 	float ShadowOwner   : TEXCOORD5;
+    float3 WetLocalPosition : TEXCOORD6;
 };
 
 ////////////////////    V E R T E X   S H A D E R S    /////////////////////////
@@ -264,6 +283,7 @@ VERTEX_OUTPUT VSGeneral(uniform bool ShaderModel3, in VERTEX_INPUT In)
 {
 	VERTEX_OUTPUT Out = (VERTEX_OUTPUT)0;
 	Out.ShadowOwner = ShadowReceiver;
+    Out.WetLocalPosition = In.Position.xyz;
 	
 	if (ShaderModel3) {
 		if (determinant(In.Instance) != 0) {
@@ -1225,6 +1245,171 @@ float3 CompositeCabRain(float3 shadedGlass, CabRainOptics rain)
         / max(rain.CombinedAlpha, 0.0001f);
 }
 
+#include "WaterRainRipples.fxh"
+
+float WetHash(float2 cell)
+{
+    float3 p = frac(cell.xyx * float3(0.1031f, 0.1030f, 0.0973f));
+    p += dot(p, p.yzx + 33.33f);
+    return frac((p.x + p.y) * p.z);
+}
+
+float WetNoise(float2 p)
+{
+    float2 cell = floor(p);
+    float2 f = frac(p);
+    f = f * f * (3 - 2 * f);
+    return lerp(lerp(WetHash(cell), WetHash(cell + float2(1, 0)), f.x),
+        lerp(WetHash(cell + float2(0, 1)), WetHash(cell + 1), f.x), f.y);
+}
+
+float4 SampleWetReflection(float4 projected, float2 distortion, float blur, float confidence)
+{
+    [branch] if (WetReflectionPlane.y < 0.5f) return 0;
+    if (projected.w <= 0.001f) return 0;
+    float2 uv = projected.xy / projected.w * float2(0.5f, -0.5f) + 0.5f;
+    uv += distortion;
+    float edge = min(min(uv.x, uv.y), min(1 - uv.x, 1 - uv.y));
+    float coverage = smoothstep(0.004f, 0.065f, edge) * confidence;
+    if (coverage <= 0.001f) return 0;
+
+    float2 offset = WetReflectionTexelSize * blur;
+    float3 reflected = 0.40f * tex2Dlod(WetReflectionSampler, float4(uv, 0, 0)).rgb;
+    reflected += 0.15f * tex2Dlod(WetReflectionSampler, float4(uv + float2(offset.x, 0), 0, 0)).rgb;
+    reflected += 0.15f * tex2Dlod(WetReflectionSampler, float4(uv - float2(offset.x, 0), 0, 0)).rgb;
+    reflected += 0.15f * tex2Dlod(WetReflectionSampler, float4(uv + float2(0, offset.y), 0, 0)).rgb;
+    reflected += 0.15f * tex2Dlod(WetReflectionSampler, float4(uv - float2(0, offset.y), 0, 0)).rgb;
+    return float4(reflected, coverage);
+}
+
+float4 WetReflection(float3 world, float3 normal, float blur, bool track)
+{
+    float elevation = abs(world.y - WetReflectionPlane.x);
+    world.y = WetReflectionPlane.x;
+    float4 projected = mul(float4(world, 1), WetReflectionProjection);
+    float onPlane = 1 - smoothstep(track ? 1.8f : 0.70f, track ? 4.4f : 3.0f, elevation);
+    return SampleWetReflection(projected, float2(normal.x, -normal.z) * 0.002f, blur, onPlane);
+}
+
+float4 WetTrainEnvironment(float3 world, float3 reflectedDirection, float blur)
+{
+    // Read real scene colour along the reflection ray. The biased point retains
+    // some parallax for nearby poles and scenery in the shared mirrored view.
+    float3 sampleWorld = world + reflectedDirection * 28.0f;
+    sampleWorld.y = 2 * WetReflectionPlane.x - sampleWorld.y;
+    float4 projected = mul(float4(sampleWorld, 1), WetReflectionProjection);
+    return SampleWetReflection(projected, 0, blur, 1.0f);
+}
+
+void _PSApplyWetSurface(inout float3 color, in VERTEX_OUTPUT input)
+{
+    [branch] if (WetSurfaceKind < 0.5f || WetWeather.x <= 0.001f) return;
+    float distanceSquared = dot(input.RelPosition.xyz, input.RelPosition.xyz);
+    [branch] if (distanceSquared >= 500 * 500) return;
+    float fade = 1 - smoothstep(285 * 285, 500 * 500, distanceSquared);
+
+    float rain = smoothstep(0.01f, 0.48f, WetWeather.x) * fade;
+    float3 N = normalize(input.Normal_Light.xyz);
+    float3 V = normalize(-input.RelPosition.xyz);
+    bool platform = WetSurfaceKind > 4.5f;
+    bool train = WetSurfaceKind < 1.5f;
+    bool track = WetSurfaceKind > 1.5f && WetSurfaceKind < 2.5f;
+    const float3 profile = float3(1, 1, 1);
+    float reflectionStrength = WetReflectionStrength * profile.y;
+    rain = saturate(rain * profile.z);
+    float3 world = input.RelPosition.xyz + ViewerPos;
+    float2 worldXZ = world.xz + WetWeather.zw;
+    float upward = saturate(N.y);
+    float exposure = train ? smoothstep(-0.55f, -0.02f, N.y) : smoothstep(-0.75f, 0.10f, N.y);
+    [branch] if (exposure <= 0) return;
+    // Keep paint wetness attached to each moving vehicle.
+    float variation = train ? WetNoise(mul(float2x3(
+        0.38f, 0.13f, 0.21f, -0.12f, 0.26f, 0.42f), input.WetLocalPosition)) : WetNoise(worldXZ * 0.38f);
+    float wetness = rain * exposure * lerp(0.54f, 1.0f, variation);
+    float puddle = 0;
+    float ripple = 0;
+    float2 rippleSlope = 0;
+    [branch] if (platform && PlatformPuddlesEnabled > 0.5f && upward > 0.72f)
+    {
+        float2 sampleXZ = worldXZ;
+        float large = WetNoise(sampleXZ * 0.17f);
+        float small = WetNoise(sampleXZ * 0.66f + 13.6f);
+        float edgeNoise = WetNoise(sampleXZ * 2.15f);
+        float retention = max(large, small * 0.93f) * 0.74f + small * 0.16f + edgeNoise * 0.10f;
+        float threshold = 0.62f - rain * 0.13f;
+        float flatness = smoothstep(0.77f, 0.995f, upward);
+        puddle = smoothstep(threshold, threshold + 0.095f, retention) * flatness * rain;
+        [branch] if (puddle > 0.015f && distanceSquared < 48 * 48)
+        {
+            float rippleFade = 1 - smoothstep(24 * 24, 48 * 48, distanceSquared);
+            rippleSlope = CalculateWaterRainSplashes(worldXZ, WetWeather.y, puddle * rippleFade, ripple);
+            N = normalize(N + float3(rippleSlope.x, 0, rippleSlope.y) * 0.72f);
+        }
+    }
+
+    float grazing = pow(1 - saturate(dot(N, V)), 4);
+    float3 reflection = reflect(-V, N);
+    float skyMix = smoothstep(-0.10f, 0.78f, reflection.y);
+    float daylight = saturate((LightVector_ZFar.y + 0.10f) * 3.8f);
+    float3 sky = lerp(float3(0.09f, 0.12f, 0.15f), float3(0.43f, 0.49f, 0.55f), daylight);
+    sky *= lerp(0.48f, 1, skyMix);
+    float glint = pow(saturate(dot(reflection, LightVector_ZFar.xyz)), lerp(20.f, 75.f, puddle)) *
+        daylight * (1 - 0.75f * Overcast.x);
+
+    color *= 1 - (track ? 0.40f : train ? lerp(0.25f, 0.38f, upward) : 0.21f) * wetness;
+    float skyLuma = dot(sky, float3(0.2126f, 0.7152f, 0.0722f));
+    float coat = train ? lerp(2.2f, 2.8f, upward) : track ? 1.9f : 1.0f;
+    color += lerp(skyLuma.xxx, sky, platform ? 0.12f : 0.35f) *
+        ((0.07f + 0.27f * grazing) * coat * wetness * reflectionStrength);
+    color += glint * (0.14f * coat * wetness * reflectionStrength + 0.19f * puddle);
+
+    [branch] if (puddle < 0.12f)
+    {
+        // A thin coat of rainwater reflects the overcast environment across every wet material.
+        // Keep it broad and subdued so the paint, ballast and platform textures remain visible.
+        float reflectance = rain * exposure * (1 - smoothstep(0.003f, 0.12f, puddle)) * (0.065f + 0.18f * grazing + 0.055f * upward);
+        color = lerp(color, skyLuma.xxx, reflectance * min(coat, 1.55f) * reflectionStrength);
+    }
+
+    [branch] if (platform && upward > 0.72f && reflectionStrength > 0.001f)
+    {
+        // Keep a continuous blurred reflection on the wet platform, with extra definition in the puddles.
+        float4 reflected = WetReflection(world, N, profile.x * lerp(2.8f, 1.35f, puddle), false);
+        float film = rain * smoothstep(0.72f, 0.98f, upward) * (0.24f + 0.34f * grazing);
+        float mirror = saturate(film + puddle * (0.13f + 0.44f * grazing));
+        // A missing capture fades back to the same surface colour, so no blue fallback travels across the puddle.
+        float strength = saturate(reflectionStrength * 1.65f) * reflected.a;
+        // Reflection can show objects darker than the floor, but a dark sample cannot hide the wet floor.
+        float3 reflectionColor = max(reflected.rgb, color * 0.94f);
+        color = lerp(color, reflectionColor, mirror * strength);
+        color += reflected.rgb * (ripple * puddle * 0.025f * strength);
+    }
+    else if (!platform && !train && upward > 0.30f && reflectionStrength > 0.001f)
+    {
+        // A wet rail and sleeper reflect the same scene as a wet platform; the rough trackbed spreads it out.
+        float4 reflected = WetReflection(world, N, (track ? 3.3f : 5.5f) * profile.x, true);
+        float weight = rain * reflected.a * saturate(reflectionStrength * 1.6f) *
+            smoothstep(0.30f, 0.95f, upward) * (0.25f + 0.40f * grazing) * (track ? 1.0f : 0.46f);
+        color = lerp(color, max(reflected.rgb, color * 0.79f), weight);
+    }
+    else if (train && reflectionStrength > 0.001f)
+    {
+        // Screen-space hits add close detail on the nose and sides. The shared scene supplies broader wet reflections.
+        float4 reflected = WetTrainEnvironment(world, reflection, profile.x * lerp(3.2f, 2.1f, upward));
+        // A front-facing panel can reflect outside the camera. Blend toward the local
+        // environment from the same scene capture as the ray approaches its edge.
+        [branch] if (reflected.a < 0.45f)
+        {
+            float4 local = WetReflection(float3(world.x, WetReflectionPlane.x, world.z), N, 4.0f * profile.x, true);
+            float localWeight = local.a * 0.60f * (1 - smoothstep(0.08f, 0.45f, reflected.a));
+            reflected.rgb = (reflected.rgb * reflected.a + local.rgb * localWeight) / max(0.001f, reflected.a + localWeight);
+            reflected.a = saturate(reflected.a + localWeight);
+        }
+        float weight = wetness * reflected.a * saturate(reflectionStrength * 2.2f) *
+            (0.22f + 0.43f * grazing + 0.14f * upward);
+        color = lerp(color, max(reflected.rgb, color * 0.76f), weight);
+    }
+}
 
 float4 PSImage(uniform bool ShaderModel3, uniform bool ClampTexCoords, in VERTEX_OUTPUT In) : COLOR0
 {
@@ -1251,6 +1436,7 @@ float4 PSImage(uniform bool ShaderModel3, uniform bool ClampTexCoords, in VERTEX
 	litColor = lerp(litColor, _PSGetOvercastColor(Color, In), Overcast.x);
 	// Night-time darkens everything, except night-time textures.
 	litColor *= NightColorModifier;
+    _PSApplyWetSurface(litColor, In);
 	// Headlights effect use original Color.
 	_PSApplyHeadlights(litColor, Color.rgb, In, .8f, 8.0f);
 	_PSApplySignalCastLights(litColor, Color.rgb, In);
@@ -1323,6 +1509,7 @@ float4 PSTerrain(uniform bool ShaderModel3, in VERTEX_OUTPUT In) : COLOR0
 	litColor *= NightColorModifier;
 	// Overlay image for terrain.
 	litColor.rgb *= tex2D(Overlay, In.TexCoords.xy * OverlayScale).rgb * 2;
+    _PSApplyWetSurface(litColor, In);
 	// Headlights effect use original Color.
 	_PSApplyHeadlights(litColor, Color.rgb, In, .9f, 14.0f);
 	_PSApplySignalCastLights(litColor, Color.rgb, In);
@@ -1359,6 +1546,7 @@ float4 PSDarkShade(in VERTEX_OUTPUT In) : COLOR0
 	litColor *= FixedShadeShadowing(In);
 	// Night-time darkens everything, except night-time textures.
 	litColor *= NightColorModifier;
+    _PSApplyWetSurface(litColor, In);
 	// Headlights effect use original Color.
 	_PSApplyHeadlights(litColor, Color.rgb, In, .8f, 8.0f);
 	_PSApplySignalCastLights(litColor, Color.rgb, In);
@@ -1384,6 +1572,7 @@ float4 PSHalfBright(in VERTEX_OUTPUT In) : COLOR0
 	litColor *= FixedShadeShadowing(In);
 	// Night-time darkens everything, except night-time textures.
 	litColor *= HalfNightColorModifier;
+    _PSApplyWetSurface(litColor, In);
 	// Headlights effect use original Color.
 	_PSApplyHeadlights(litColor, Color.rgb, In, .8f, 8.0f);
 	_PSApplySignalCastLights(litColor, Color.rgb, In);
@@ -1405,6 +1594,7 @@ float4 PSFullBright(in VERTEX_OUTPUT In) : COLOR0
 	// No overcast effect for full-bright.
 	// No night-time effect for full-bright.
 	if (ImageTextureIsNight < 0.5f && max(Color.r, max(Color.g, Color.b)) < 0.92f)
+        _PSApplyWetSurface(litColor, In);
     // Headlights effect use original Color.
 	_PSApplyHeadlights(litColor, Color.rgb, In, .8f, 8.0f);
 	_PSApplySignalCastLights(litColor, Color.rgb, In);
@@ -1434,6 +1624,53 @@ float4 PSSignalLight(in VERTEX_OUTPUT In) : COLOR0
 //            and pixel shader versions within each technique/pass.           //
 ////////////////////////////////////////////////////////////////////////////////
 
+struct SceneReflectionOutput
+{
+    float4 Color : SV_Target0;
+    float4 Geometry : SV_Target1;
+};
+
+SceneReflectionOutput WriteSceneReflection(float4 color, VERTEX_OUTPUT input)
+{
+    SceneReflectionOutput output;
+    output.Color = color;
+    output.Geometry = 0;
+    [branch] if (SceneReflectionGeometryEnabled > 0.5f)
+    {
+        float3 position = mul(float4(input.RelPosition.xyz + ViewerPos, 1), View).xyz;
+        float3 normal = normalize(mul(input.Normal_Light.xyz, (float3x3)View));
+        float2 packed = normal.xy / max(dot(abs(normal), 1.0f.xxx), 0.001f);
+        if (normal.z < 0)
+            packed = (1 - abs(packed.yx)) * float2(packed.x < 0 ? -1 : 1, packed.y < 0 ? -1 : 1);
+        float weight = 0;
+        if (WetSurfaceKind >= 0.5f)
+        {
+            // Dry materials, underframes and distant surfaces only contribute hit depth.
+            float exposure = smoothstep(-0.62f, 0.04f, normalize(input.Normal_Light.xyz).y);
+            const float3 profile = float3(1, 1, 1);
+            float wetness = saturate(smoothstep(0.01f, 0.45f, WetWeather.x) * profile.z) * profile.y;
+            float fresnel = pow(1 - saturate(dot(normal, normalize(-position))), 3);
+            bool weakSurface = (WetSurfaceKind > 1.5f && WetSurfaceKind < 2.5f) ||
+                (WetSurfaceKind > 3.5f && WetSurfaceKind < 4.5f);
+            // The platform already has a planar reflection. Use gentle SSR only when that capture is missing.
+            float response = weakSurface ? (WetSurfaceKind < 2.5f ? -0.26f : -0.12f) :
+                WetSurfaceKind > 4.5f ? (WetReflectionPlane.y > 0.5f ? 0 : 0.20f) : 0.76f;
+            weight = wetness * exposure * response * (0.25f + 0.75f * fresnel) *
+                (1 - smoothstep(120.0f, 220.0f, -position.z));
+        }
+        output.Geometry = float4(packed, min(max(-position.z, 0), 60000), weight);
+    }
+    return output;
+}
+
+SceneReflectionOutput PSImageGeometry(VERTEX_OUTPUT In) { return WriteSceneReflection(PSImage9_3(In), In); }
+SceneReflectionOutput PSTransferGeometry(VERTEX_OUTPUT In) { return WriteSceneReflection(PSImage9_3Clamp(In), In); }
+SceneReflectionOutput PSVegetationGeometry(VERTEX_OUTPUT In) { return WriteSceneReflection(PSVegetation9_3(In), In); }
+SceneReflectionOutput PSTerrainGeometry(VERTEX_OUTPUT In) { return WriteSceneReflection(PSTerrain9_3(In), In); }
+SceneReflectionOutput PSDarkShadeGeometry(VERTEX_OUTPUT In) { return WriteSceneReflection(PSDarkShade(In), In); }
+SceneReflectionOutput PSHalfBrightGeometry(VERTEX_OUTPUT In) { return WriteSceneReflection(PSHalfBright(In), In); }
+SceneReflectionOutput PSFullBrightGeometry(VERTEX_OUTPUT In) { return WriteSceneReflection(PSFullBright(In), In); }
+
 technique ImageLevel9_1 {
 	pass Pass_0 {
 		VertexShader = compile vs_4_0 VSGeneral9_1();
@@ -1444,7 +1681,7 @@ technique ImageLevel9_1 {
 technique ImageLevel9_3 {
 	pass Pass_0 {
 		VertexShader = compile vs_4_0 VSGeneral9_3();
-		PixelShader = compile ps_4_0 PSImage9_3();
+		PixelShader = compile ps_4_0 PSImageGeometry();
 	}
 }
 
@@ -1458,14 +1695,14 @@ technique TransferLevel9_1 {
 technique TransferLevel9_3 {
 	pass Pass_0 {
 		VertexShader = compile vs_4_0 VSTransfer3();
-		PixelShader = compile ps_4_0 PSImage9_3Clamp();
+		PixelShader = compile ps_4_0 PSTransferGeometry();
 	}
 }
 
 technique Forest {
 	pass Pass_0 {
 		VertexShader = compile vs_4_0 VSForest();
-		PixelShader = compile ps_4_0 PSVegetation9_3();
+		PixelShader = compile ps_4_0 PSVegetationGeometry();
 	}
 }
 
@@ -1479,7 +1716,7 @@ technique VegetationLevel9_1 {
 technique VegetationLevel9_3 {
 	pass Pass_0 {
 		VertexShader = compile vs_4_0 VSGeneral9_3();
-		PixelShader = compile ps_4_0 PSVegetation9_3();
+		PixelShader = compile ps_4_0 PSVegetationGeometry();
 	}
 }
 
@@ -1493,7 +1730,7 @@ technique TerrainLevel9_1 {
 technique TerrainLevel9_3 {
 	pass Pass_0 {
 		VertexShader = compile vs_4_0 VSTerrain9_3();
-		PixelShader = compile ps_4_0 PSTerrain9_3();
+		PixelShader = compile ps_4_0 PSTerrainGeometry();
 	}
 }
 
@@ -1507,7 +1744,7 @@ technique DarkShadeLevel9_1 {
 technique DarkShadeLevel9_3 {
 	pass Pass_0 {
 		VertexShader = compile vs_4_0 VSGeneral9_3();
-		PixelShader = compile ps_4_0 PSDarkShade();
+		PixelShader = compile ps_4_0 PSDarkShadeGeometry();
 	}
 }
 
@@ -1521,7 +1758,7 @@ technique HalfBrightLevel9_1 {
 technique HalfBrightLevel9_3 {
 	pass Pass_0 {
 		VertexShader = compile vs_4_0 VSGeneral9_3();
-		PixelShader = compile ps_4_0 PSHalfBright();
+		PixelShader = compile ps_4_0 PSHalfBrightGeometry();
 	}
 }
 
@@ -1535,7 +1772,7 @@ technique FullBrightLevel9_1 {
 technique FullBrightLevel9_3 {
 	pass Pass_0 {
 		VertexShader = compile vs_4_0 VSGeneral9_3();
-		PixelShader = compile ps_4_0 PSFullBright();
+		PixelShader = compile ps_4_0 PSFullBrightGeometry();
 	}
 }
 

@@ -74,6 +74,36 @@ namespace Orts.Viewer3D
             projectedLightColors.SetValue(colors);
         }
 
+        readonly EffectParameter wetSurfaceKind;
+        readonly EffectParameter wetWeather;
+        readonly EffectParameter wetReflectionMap;
+        readonly EffectParameter wetReflectionProjection;
+        readonly EffectParameter wetReflectionPlane;
+        readonly EffectParameter wetReflectionTexelSize;
+        readonly EffectParameter platformPuddlesEnabled;
+        readonly EffectParameter wetReflectionStrength;
+
+        internal bool SupportsWetReflection => wetReflectionMap != null;
+        readonly EffectParameter sceneReflectionGeometryEnabled;
+        internal bool SupportsSceneReflectionGeometry => sceneReflectionGeometryEnabled != null;
+        internal void SetSceneReflectionGeometry(bool enabled) => sceneReflectionGeometryEnabled?.SetValue(enabled ? 1f : 0f);
+        internal void SetWetReflection(Texture2D reflection, Matrix projection, float height)
+        {
+            if (wetReflectionMap == null) return;
+            wetReflectionMap.SetValue(reflection);
+            wetReflectionProjection.SetValue(projection);
+            wetReflectionPlane.SetValue(new Vector2(height, reflection == null ? 0f : 1f));
+            if (reflection != null)
+                wetReflectionTexelSize?.SetValue(new Vector2(1f / reflection.Width, 1f / reflection.Height));
+        }
+        internal void SetWetEffects(bool puddles, float strength)
+        {
+            platformPuddlesEnabled?.SetValue(puddles ? 1f : 0f);
+            wetReflectionStrength?.SetValue(strength);
+        }
+        internal void SetWetSurface(float kind) => wetSurfaceKind?.SetValue(kind);
+        internal void SetWetWeather(Vector4 weather) => wetWeather?.SetValue(weather);
+
         readonly EffectParameter signalCastLightCount;
         readonly EffectParameter signalCastLightPositions;
         readonly EffectParameter signalCastLightDirections;
@@ -316,6 +346,15 @@ namespace Orts.Viewer3D
                 (projectedLightCount == null || projectedLightPositions == null ||
                  projectedLightDirections == null || projectedLightColors == null))
                 throw new InvalidDataException("Recompile SceneryShader128.fx and install Content/SceneryShader128.mgfx.");
+            wetSurfaceKind = Parameters["WetSurfaceKind"];
+            sceneReflectionGeometryEnabled = Parameters["SceneReflectionGeometryEnabled"];
+            wetWeather = Parameters["WetWeather"];
+            wetReflectionMap = Parameters["WetReflectionMap"];
+            wetReflectionProjection = Parameters["WetReflectionProjection"];
+            wetReflectionPlane = Parameters["WetReflectionPlane"];
+            wetReflectionTexelSize = Parameters["WetReflectionTexelSize"];
+            platformPuddlesEnabled = Parameters["PlatformPuddlesEnabled"];
+            wetReflectionStrength = Parameters["WetReflectionStrength"];
             signalCastLightCount = Parameters["SignalCastLightCount"];
             signalCastLightPositions = Parameters["SignalCastLightPositions"];
             signalCastLightDirections = Parameters["SignalCastLightDirections"];
