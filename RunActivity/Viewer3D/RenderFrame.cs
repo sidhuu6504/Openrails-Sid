@@ -28,6 +28,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Orts.Viewer3D.Processes;
@@ -337,6 +338,12 @@ namespace Orts.Viewer3D
         readonly RenderItemCollection[] RenderShadowSceneryItems;
         readonly RenderItemCollection[] RenderShadowForestItems;
         readonly RenderItemCollection[] RenderShadowTerrainItems;
+        // Each frame owns its input snapshot. Each worker owns one cascade's output lists.
+        readonly List<(Vector3 Center, float Radius, float Range, int Cascades, RenderItem Item)> shadowCandidates = new();
+        static readonly ParallelOptions shadowWorkers = new()
+        {
+            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount - 2, 1, 4)
+        };
         readonly RenderItemCollection RenderItemsSequence = new RenderItemCollection();
         readonly RenderItemCollection reflectionItems = new RenderItemCollection();
         // Shadow maps reused for a few frames need IDs that survive render-list resorting.
@@ -470,6 +477,7 @@ namespace Orts.Viewer3D
             for (var i = 0; i < RenderItems.Length; i++)
                 foreach (var mat in RenderItems[i].Keys)
                     RenderItems[i][mat].Clear();
+            shadowCandidates.Clear();
 
             // Clear out (reset) all of the shadow mapping RenderItem lists.
             if (Game.Settings.DynamicShadows)
@@ -756,9 +764,8 @@ namespace Orts.Viewer3D
                  material is TerrainMaterial && (flags & ShapeFlags.ShadowCaster) != 0))
             {
                 var cascadeCount = ShadowCasterCascadeCount(flags);
-                for (var shadowMapIndex = 0; shadowMapIndex < cascadeCount; shadowMapIndex++)
-                    if (IsInShadowMap(shadowMapIndex, mstsLocation, objectRadius, objectViewingDistance))
-                        AddShadowPrimitive(shadowMapIndex, material, primitive, ref xnaMatrix, flags, shadowOwner);
+                shadowCandidates.Add((mstsLocation, objectRadius, objectViewingDistance, cascadeCount,
+                    new RenderItem(material, primitive, ref xnaMatrix, flags) { ShadowOwner = shadowOwner }));
             }
         }
 
@@ -832,23 +839,33 @@ namespace Orts.Viewer3D
                 primitive.ZBias = 1;
         }
 
-        [CallOnThread("Updater")]
-        void AddShadowPrimitive(int shadowMapIndex, Material material, RenderPrimitive primitive, ref Matrix xnaMatrix, ShapeFlags flags, int shadowOwner)
+        void PrepareShadowCascade(int shadowMapIndex)
         {
-            var item = new RenderItem(material, primitive, ref xnaMatrix, flags) { ShadowOwner = shadowOwner };
-            if (material is SceneryMaterial)
-                RenderShadowSceneryItems[shadowMapIndex].Add(item);
-            else if (material is ForestMaterial)
-                RenderShadowForestItems[shadowMapIndex].Add(item);
-            else if (material is TerrainMaterial)
-                RenderShadowTerrainItems[shadowMapIndex].Add(item);
-            else
-                Debug.Fail("Only scenery, forest and terrain materials allowed in shadow map.");
+            foreach (var caster in shadowCandidates)
+            {
+                if (shadowMapIndex >= caster.Cascades || !IsInShadowMap(shadowMapIndex, caster.Center, caster.Radius, caster.Range))
+                    continue;
+                if (caster.Item.Material is SceneryMaterial)
+                    RenderShadowSceneryItems[shadowMapIndex].Add(caster.Item);
+                else if (caster.Item.Material is ForestMaterial)
+                    RenderShadowForestItems[shadowMapIndex].Add(caster.Item);
+                else
+                    RenderShadowTerrainItems[shadowMapIndex].Add(caster.Item);
+            }
         }
 
         [CallOnThread("Updater")]
         public void Sort()
         {
+            if (shadowCandidates.Count > 0)
+            {
+                var count = RenderShadowSceneryItems.Length;
+                if (shadowCandidates.Count >= 512 && count > 1 && shadowWorkers.MaxDegreeOfParallelism > 1)
+                    Parallel.For(0, count, shadowWorkers, PrepareShadowCascade);
+                else
+                    for (var i = 0; i < count; i++)
+                        PrepareShadowCascade(i);
+            }
             var renderItemComparer = new RenderItem.Comparer(CameraLocation);
             foreach (var sequence in RenderItems)
             {
