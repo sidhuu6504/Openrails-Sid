@@ -211,12 +211,17 @@ namespace Orts.Viewer3D
         }
 
         [CallOnThread("Updater")]
-        public void PrepareFrame(RenderFrame frame, ElapsedTime elapsedTime)
+        internal void PrepareSky(RenderFrame frame, ElapsedTime elapsedTime)
         {
             if (Viewer.Settings.UseMSTSEnv)
                 MSTSSky.PrepareFrame(frame, elapsedTime);
             else
                 Sky.PrepareFrame(frame, elapsedTime);
+        }
+
+        [CallOnThread("Updater")]
+        public void PrepareFrame(RenderFrame frame, ElapsedTime elapsedTime)
+        {
             if (Viewer.RouteLightPreview == null || Viewer.RouteLightPreview.HasPrecipitation) Precipitation.PrepareFrame(frame, elapsedTime);
             Terrain.PrepareFrame(frame, elapsedTime);
             Scenery.PrepareFrame(frame, elapsedTime);

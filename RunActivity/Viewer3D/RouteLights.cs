@@ -1,3 +1,4 @@
+using Orts.Viewer3D.Processes;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -216,9 +217,13 @@ namespace Orts.Viewer3D
         {
             fogLights.Clear();
             if (!shader.SupportsRouteLights && !fogScatteringEnabled) return;
+            long preparationStarted = FpsInvestigation.BeginLightPreparation();
             int count = Collect(viewProjection, camera, cameraTile, sunHeight, fogScatteringEnabled, daylight, shader.RouteLightCapacity);
             if (shader.SupportsRouteLights)
-                shader.SetRouteLights(count, positions, directions, colors);
+            {
+                int submitted = FpsInvestigation.RecordLights(2, "route", count, preparationStarted);
+                shader.SetRouteLights(submitted, positions, directions, colors);
+            }
             for (int i = 0; i < detailedCount; i++)
                 fogLights.Add(glows[detailedFogIndices[i]].WithDetail());
             for (int i = 0; i < glows.Count; i++)

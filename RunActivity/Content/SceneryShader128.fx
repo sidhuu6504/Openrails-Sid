@@ -827,9 +827,14 @@ void _PSApplyHeadlights(inout float3 Color, in float3 OriginalColor, in VERTEX_O
                 }
                 continue;
             }
-            float distanceToLight = length(lightToPixel);
             float signedRange = ProjectedLightPositions[i].w;
             float reciprocalRange = abs(signedRange);
+            float distanceSquared = dot(lightToPixel, lightToPixel);
+            precise float scaledDistanceSquared = distanceSquared * reciprocalRange * reciprocalRange;
+            // Keep a margin for rounding; the original ratio test still decides the exact edge.
+            [branch]
+            if (scaledDistanceSquared > 1.00002f) continue;
+            float distanceToLight = sqrt(distanceSquared);
             float distanceRatio = distanceToLight * reciprocalRange;
             if (distanceRatio < 1.0f && reciprocalRange > 0)
             {

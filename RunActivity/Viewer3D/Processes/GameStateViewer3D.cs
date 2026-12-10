@@ -51,7 +51,7 @@ namespace Orts.Viewer3D.Processes
                 Game.InactiveSleepTime = TimeSpan.Zero;
 
                 // We must create these forms on the main thread (Render) or they won't pump events correctly.
-                if (Viewer.RouteLightPreview == null)
+                if (Viewer.RouteLightPreview == null && !FpsInvestigation.Active)
                 {
                     Program.MapForm = new MapViewer(Viewer.Simulator, Viewer);
                     Program.MapForm.Hide();
@@ -59,7 +59,7 @@ namespace Orts.Viewer3D.Processes
                     Program.SoundDebugForm.Hide();
                     Viewer.SoundDebugFormEnabled = false;
                 }
-                else Viewer.RouteLightPreview.CreateToolbar();
+                else Viewer.RouteLightPreview?.CreateToolbar();
 
                 FirstFrame = false;
             }
@@ -69,6 +69,7 @@ namespace Orts.Viewer3D.Processes
         internal override void EndRender(RenderFrame frame)
         {
             Viewer.EndRender(frame);
+            FpsInvestigation.Tick(this, Viewer, Game, frame);
         }
 
         double LastLoadRealTime;

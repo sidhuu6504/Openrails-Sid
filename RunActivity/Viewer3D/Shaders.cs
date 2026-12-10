@@ -67,6 +67,7 @@ namespace Orts.Viewer3D
                 directions.Length != LightViewer.MaxProjectedLights || colors.Length != LightViewer.MaxProjectedLights)
                 throw new ArgumentOutOfRangeException("count", "Projected light arrays must contain 128 entries.");
             projectedLightCount.SetValue(count);
+            WetReuseProbe.Lights(0, count, positions, directions, colors);
             if (count == 0)
                 return;
             projectedLightPositions.SetValue(positions);
@@ -121,6 +122,7 @@ namespace Orts.Viewer3D
         internal void SetRouteLights(int count, Vector4[] positions, Vector4[] directions, Vector4[] colors)
         {
             routeLightCount.SetValue(count);
+            WetReuseProbe.Lights(2, count, positions, directions, colors);
             if (count == 0) return;
             if (RouteLightCapacity == positions.Length)
             {
@@ -160,6 +162,7 @@ namespace Orts.Viewer3D
                 colors.Length != SignalShape.MaxSignalCastLights)
                 throw new ArgumentOutOfRangeException("count", "Signal light arrays must contain 32 entries.");
             signalCastLightCount.SetValue(count);
+            WetReuseProbe.Lights(1, count, positions, directions, colors);
             if (count == 0) return;
             signalCastLightPositions.SetValue(positions);
             signalCastLightDirections.SetValue(directions);

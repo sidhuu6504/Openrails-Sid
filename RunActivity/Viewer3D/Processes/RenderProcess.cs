@@ -51,6 +51,7 @@ namespace Orts.Viewer3D.Processes
         RenderFrame NextFrame;      // we prepare the next frame in the background while the current one is rendering,
 
         FpsSessionLog fpsLog;
+        internal GpuPassRecorder GpuProfile { get; private set; }
         Viewer fpsLogViewer;
         long updateWaitTicks, drawStarted;
         FpsUpdateTimes completedUpdate;
@@ -313,6 +314,8 @@ namespace Orts.Viewer3D.Processes
                 return;
 
             drawStarted = Stopwatch.GetTimestamp();
+            if (FpsInvestigation.Gpu && Viewer != null && GpuProfile == null)
+                GpuProfile = new GpuPassRecorder(GraphicsDevice);
             Profiler.Start();
             WatchdogToken.Ping();
 
@@ -387,6 +390,7 @@ namespace Orts.Viewer3D.Processes
         {
             fpsLog?.Dispose();
             fpsLog = null;
+            GpuProfile?.Dispose();
             Game.WatchdogProcess.Unregister(WatchdogToken);
 
             // these run in the Renderer thread, and thus cannot be disposed in GameStateViewer3D

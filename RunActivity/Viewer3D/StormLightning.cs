@@ -1,3 +1,4 @@
+using Orts.Viewer3D.Processes;
 using System;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -25,7 +26,7 @@ namespace Orts.Viewer3D
             new Pulse(1.003f, 0.217f, 0.033f, 0.60f, White),
         };
 
-        readonly Random random = new Random();
+        readonly Random random = FpsInvestigation.Active ? new Random(1729) : new Random();
         readonly Pulse[] pulses = new Pulse[ReferenceBurst.Length];
         int pulseCount;
         double nextStrike = double.NaN;

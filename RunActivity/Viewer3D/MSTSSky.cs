@@ -67,8 +67,6 @@ namespace Orts.Viewer3D
 
         public Orts.Viewer3D.SkyViewer.SkyDate date;
 
-        private SkyInterpolation skySteps = new SkyInterpolation();
-
         // Phase of the moon
         public int mstsskymoonPhase;
         // Wind speed and direction
@@ -83,8 +81,8 @@ namespace Orts.Viewer3D
         public List<string> SkyLayers = new List<string>();
 
         // These arrays and vectors define the position of the sun and moon in the world
-        Vector3[] mstsskysolarPosArray = new Vector3[72];
-        Vector3[] mstsskylunarPosArray = new Vector3[72];
+        Vector3[] mstsskysolarPosArray = new Vector3[SkyInterpolation.Steps];
+        Vector3[] mstsskylunarPosArray = new Vector3[SkyInterpolation.Steps];
         public Vector3 mstsskysolarDirection;
         public Vector3 mstsskylunarDirection;
         #endregion
@@ -120,38 +118,7 @@ namespace Orts.Viewer3D
             Matrix XNASkyWorldLocation = Matrix.CreateTranslation(ViewerXNAPosition);
 
             if (mstsskyworldLoc == null)
-            {
-                // First time around, initialize the following items:
-                mstsskyworldLoc = new WorldLatLon();
-                skySteps.OldClockTime = MSTSSkyViewer.Simulator.ClockTime % 86400;
-                while (skySteps.OldClockTime < 0) skySteps.OldClockTime += 86400;
-                skySteps.Step1 = skySteps.Step2 = (int)(skySteps.OldClockTime / 1200);
-                skySteps.Step2 = skySteps.Step2 < skySteps.MaxSteps - 1 ? skySteps.Step2 + 1 : 0; // limit to max. steps in case activity starts near midnight
-                                                                                                  // Get the current latitude and longitude coordinates
-                mstsskyworldLoc.ConvertWTC(MSTSSkyViewer.Camera.TileX, MSTSSkyViewer.Camera.TileZ, MSTSSkyViewer.Camera.Location, ref mstsskylatitude, ref mstsskylongitude);
-                if (mstsskyseasonType != (int)MSTSSkyViewer.Simulator.Season)
-                {
-                    mstsskyseasonType = (int)MSTSSkyViewer.Simulator.Season;
-                    date.OrdinalDate = mstsskylatitude >= 0 ? 82 + mstsskyseasonType * 91 : (82 + (mstsskyseasonType + 2) * 91) % 365;
-                    // TODO: Set the following three externally from ORTS route files (future)
-                    date.Month = 1 + date.OrdinalDate / 30;
-                    date.Day = 21;
-                    date.Year = 2017;
-                }
-                // Fill in the sun- and moon-position lookup tables
-                for (int i = 0; i < skySteps.MaxSteps; i++)
-                {
-                    mstsskysolarPosArray[i] = SunMoonPos.SolarAngle(mstsskylatitude, mstsskylongitude, MSTSSkyViewer.ENVFile.Sun, ((float)i / skySteps.MaxSteps), date);
-                    mstsskylunarPosArray[i] = SunMoonPos.LunarAngle(mstsskylatitude, mstsskylongitude, ((float)i / skySteps.MaxSteps), date);
-                }
-                // Phase of the moon is generated at random
-                mstsskymoonPhase = Viewer.Random.Next(8);
-                if (mstsskymoonPhase == 6 && date.OrdinalDate > 45 && date.OrdinalDate < 330)
-                    mstsskymoonPhase = 3; // Moon dog only occurs in winter
-                // Overcast factor: 0.0=almost no clouds; 0.1=wispy clouds; 1.0=total overcast
-                //mstsskyovercastFactor = MSTSSkyViewer.World.WeatherControl.overcastFactor;
-                mstsskyfogDistance = MSTSSkyViewer.Simulator.Weather.VisibilityM;
-            }
+                LoadPrep();
 
             MPManager manager = MPManager.Instance();
             if (MPManager.IsClient() && manager.weatherChanged)
@@ -212,8 +179,8 @@ namespace Orts.Viewer3D
                 }
             }
 
-            skySteps.SetSunAndMoonDirection(ref mstsskysolarDirection, ref mstsskylunarDirection, mstsskysolarPosArray, mstsskylunarPosArray,
-                MSTSSkyViewer.Simulator.ClockTime);
+            SkyInterpolation.GetDirections(mstsskysolarPosArray, mstsskylunarPosArray, MSTSSkyViewer.Simulator.ClockTime,
+                MSTSSkyViewer.World.WeatherControl.DaylightOffset, out mstsskysolarDirection, out mstsskylunarDirection);
 
             frame.AddPrimitive(MSTSSkyMaterial, MSTSSkyMesh, RenderPrimitiveGroup.Sky, ref XNASkyWorldLocation);
         }
@@ -228,11 +195,20 @@ namespace Orts.Viewer3D
             date.Month = 1 + date.OrdinalDate / 30;
             date.Day = 21;
             date.Year = 2017;
-            float fractClockTime = (float)MSTSSkyViewer.Simulator.ClockTime / 86400;
-            mstsskysolarDirection = SunMoonPos.SolarAngle(mstsskylatitude, mstsskylongitude, MSTSSkyViewer.ENVFile.Sun, fractClockTime, date);
-            mstsskyworldLoc = null;
-            mstsskylatitude = 0;
-            mstsskylongitude = 0;
+            for (int i = 0; i < SkyInterpolation.Steps; i++)
+            {
+                float time = (float)i / SkyInterpolation.Steps;
+                mstsskysolarPosArray[i] = SunMoonPos.SolarAngle(mstsskylatitude, mstsskylongitude, MSTSSkyViewer.ENVFile.Sun, time, date);
+                mstsskylunarPosArray[i] = SunMoonPos.LunarAngle(mstsskylatitude, mstsskylongitude, time, date);
+            }
+
+            mstsskymoonPhase = Viewer.Random.Next(8);
+            if (mstsskymoonPhase == 6 && date.OrdinalDate > 45 && date.OrdinalDate < 330)
+                mstsskymoonPhase = 3;
+
+            mstsskyfogDistance = MSTSSkyViewer.Simulator.Weather.VisibilityM;
+            SkyInterpolation.GetDirections(mstsskysolarPosArray, mstsskylunarPosArray, MSTSSkyViewer.Simulator.ClockTime,
+                MSTSSkyViewer.World.WeatherControl.DaylightOffset, out mstsskysolarDirection, out mstsskylunarDirection);
         }
 
         [CallOnThread("Loader")]
@@ -581,8 +557,8 @@ namespace Orts.Viewer3D
                 MSTSSkyShader.StarMapTexture = MSTSSkyStarTexture;
             MSTSSkyShader.Random = Viewer.World.MSTSSky.mstsskymoonPhase; // Keep setting this before LightVector for the preshader to work correctly
             MSTSSkyShader.MoonlightLevel = Viewer.MaterialManager.SceneMoonlight;
-            MSTSSkyShader.LightVector = Viewer.World.MSTSSky.mstsskysolarDirection;
-            MSTSSkyShader.Time = (float)Viewer.Simulator.ClockTime / 100000;
+            MSTSSkyShader.LightVector = Viewer.MaterialManager.sunDirection;
+            MSTSSkyShader.Time = (float)Viewer.MaterialManager.SceneClockTime / 100000;
             MSTSSkyShader.MoonScale = MSTSSkyConstants.skyRadius / 20;
             MSTSSkyShader.CloudScalePosition = Viewer.World.WeatherControl.CloudScalePosition;
 
@@ -617,7 +593,7 @@ namespace Orts.Viewer3D
             // Send the transform matrices to the shader
             int mstsskyRadius = Viewer.World.MSTSSky.MSTSSkyMesh.mstsskyRadius;
             int mstscloudRadiusDiff = Viewer.World.MSTSSky.MSTSSkyMesh.mstscloudDomeRadiusDiff;
-            XNAMoonMatrix = Matrix.CreateTranslation(Viewer.World.MSTSSky.mstsskylunarDirection * (mstsskyRadius));
+            XNAMoonMatrix = Matrix.CreateTranslation(Viewer.MaterialManager.SceneLunarDirection * mstsskyRadius);
             Matrix XNAMoonMatrixView = XNAMoonMatrix * XNAViewMatrix;
 
             ShaderPassesMoon.Reset();
