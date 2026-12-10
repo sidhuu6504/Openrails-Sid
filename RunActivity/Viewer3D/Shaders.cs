@@ -82,6 +82,7 @@ namespace Orts.Viewer3D
         readonly EffectParameter wetReflectionTexelSize;
         readonly EffectParameter platformPuddlesEnabled;
         readonly EffectParameter wetReflectionStrength;
+        readonly EffectParameter wetReflectionReceivers;
 
         internal bool SupportsWetReflection => wetReflectionMap != null;
         readonly EffectParameter sceneReflectionGeometryEnabled;
@@ -96,10 +97,13 @@ namespace Orts.Viewer3D
             if (reflection != null)
                 wetReflectionTexelSize?.SetValue(new Vector2(1f / reflection.Width, 1f / reflection.Height));
         }
-        internal void SetWetEffects(bool puddles, float strength)
+        internal void SetWetEffects(ORTS.Settings.UserSettings settings)
         {
-            platformPuddlesEnabled?.SetValue(puddles ? 1f : 0f);
-            wetReflectionStrength?.SetValue(strength);
+            platformPuddlesEnabled?.SetValue(settings.PlatformPuddles ? 1f : 0f);
+            wetReflectionStrength?.SetValue(settings.GetWetReflectionStrength());
+            wetReflectionReceivers?.SetValue(new Vector4(settings.TrainReflections ? 1f : 0f,
+                settings.TrackReflections ? 1f : 0f, settings.TerrainReflections ? 1f : 0f,
+                settings.PlatformReflections ? 1f : 0f));
         }
         internal void SetRouteWetSurfaces(RouteLightFile file)
         {
@@ -399,6 +403,7 @@ namespace Orts.Viewer3D
             wetReflectionTexelSize = Parameters["WetReflectionTexelSize"];
             platformPuddlesEnabled = Parameters["PlatformPuddlesEnabled"];
             wetReflectionStrength = Parameters["WetReflectionStrength"];
+            wetReflectionReceivers = Parameters["WetReflectionReceivers"];
             routeLightCount = Parameters["RouteLightCount"];
             routeLightPositions = Parameters["RouteLightPositions"];
             routeLightDirections = Parameters["RouteLightDirections"];

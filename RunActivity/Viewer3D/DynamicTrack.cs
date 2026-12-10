@@ -85,8 +85,9 @@ namespace Orts.Viewer3D
                                             2 * tileOffsetWrtCamera);
             Primitive.MSTSLODCenter = new Vector3(xnaLODCenter.X, xnaLODCenter.Y, -xnaLODCenter.Z);
 
+            var flags = Primitive is WirePrimitive ? ShapeFlags.Wire : ShapeFlags.Track;
             if (!Viewer.Camera.InFov(Primitive.MSTSLODCenter, Primitive.ObjectRadius) &&
-                !frame.CanCastShadow(Primitive.MSTSLODCenter, Primitive.ObjectRadius)) return;
+                !frame.CanReflectWetPlatform(Primitive.MSTSLODCenter, Primitive.ObjectRadius, flags)) return;
 
             // Scan LODs in forward order, and find first LOD in-range
             // lodIndex marks first in-range LOD
@@ -119,7 +120,6 @@ namespace Orts.Viewer3D
                 lastIndex = Primitive.TrProfile.LODs.Count - 1;
             }
             var shadowOwner = RenderFrame.ShadowOwnerFor(WorldPosition);
-            var flags = Primitive is WirePrimitive ? ShapeFlags.Wire : ShapeFlags.Track;
             while (lodIndex <= lastIndex)
             {
                 lod = (LOD)Primitive.TrProfile.LODs[lodIndex];

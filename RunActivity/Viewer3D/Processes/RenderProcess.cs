@@ -71,9 +71,8 @@ namespace Orts.Viewer3D.Processes
         public static int[] ShadowMapDistance; // distance of shadow map center from camera
         public static int[] ShadowMapDiameter; // diameter of shadow map
         public static float[] ShadowMapLimit; // diameter of shadow map far edge from camera
-        internal bool UseShadowOwners => GraphicsDevice.GraphicsProfile == GraphicsProfile.HiDef &&
-            Game.Settings.IsDirectXFeatureLevelIncluded(DirectXFeature.Level9_3);
-        internal bool UseDetailedNearShadows => ShadowMapCount > 1 && UseShadowOwners;
+        const int BalancedShadowMapCount = 3;
+        const int BalancedShadowMapDistance = 500;
         public bool isFullScreen { get; set; }
 
         internal RenderProcess(Game game)
@@ -190,6 +189,7 @@ namespace Orts.Viewer3D.Processes
 
             if (Game.Settings.ShadowMapDistance == 0)
                 Game.Settings.ShadowMapDistance = Game.Settings.ViewingDistance / 2;
+            Game.Settings.ShadowMapDistance = Math.Min(Game.Settings.ShadowMapDistance, BalancedShadowMapDistance);
 
             ShadowMapCount = Game.Settings.ShadowMapCount;
             if (!Game.Settings.DynamicShadows)
@@ -198,8 +198,8 @@ namespace Orts.Viewer3D.Processes
                 ShadowMapCount = 1;
             else if (ShadowMapCount < 0)
                 ShadowMapCount = 0;
-            else if (ShadowMapCount > ShadowMapCountMaximum)
-                ShadowMapCount = ShadowMapCountMaximum;
+            else if (ShadowMapCount > BalancedShadowMapCount)
+                ShadowMapCount = BalancedShadowMapCount;
             if (ShadowMapCount < 1)
                 Game.Settings.DynamicShadows = false;
 
@@ -227,8 +227,8 @@ namespace Orts.Viewer3D.Processes
 
             var m = (float)ShadowMapCount;
             var LastC = n;
-            // Give nearby rolling stock more shadow texels without increasing the map size.
-            var logarithmicWeight = UseDetailedNearShadows ? 0.90f : 0.75f;
+            // Keep the near cascade a little tighter with three standard-size maps.
+            const float logarithmicWeight = 0.85f;
             for (var shadowMapIndex = 0; shadowMapIndex < ShadowMapCount; shadowMapIndex++)
             {
                 //     Clog  = split distance i using logarithmic splitting
@@ -265,7 +265,7 @@ namespace Orts.Viewer3D.Processes
                 var diameter = 2 * (float)Math.Sqrt(height2 * height2 + width2 * width2 + (C - center) * (C - center));
 
                 ShadowMapDistance[shadowMapIndex] = (int)center;
-                ShadowMapDiameter[shadowMapIndex] = UseDetailedNearShadows ? (int)Math.Ceiling(diameter) + 2 : (int)diameter;
+                ShadowMapDiameter[shadowMapIndex] = (int)Math.Ceiling(diameter);
                 ShadowMapLimit[shadowMapIndex] = C;
                 LastC = C;
             }

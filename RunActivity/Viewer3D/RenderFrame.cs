@@ -364,8 +364,9 @@ namespace Orts.Viewer3D
         public bool IsScreenChanged { get; internal set; }
         ShadowMapMaterial ShadowMapMaterial;
         SceneryShader SceneryShader;
-        Vector3 SolarDirection;
-        double ClockTime;
+        internal Vector3 SolarDirection { get; private set; }
+        internal Vector3 LunarDirection { get; private set; }
+        internal double ClockTime { get; private set; }
         internal float OvercastFactor { get; private set; }
         internal float RainStrength { get; private set; }
         internal float RainAtmosphere { get; private set; }
@@ -400,11 +401,8 @@ namespace Orts.Viewer3D
                     renderedCascades = new ShadowCascadeSnapshot[RenderProcess.ShadowMapCount];
                     for (var shadowMapIndex = 0; shadowMapIndex < RenderProcess.ShadowMapCount; shadowMapIndex++)
                     {
-                        // Spend extra texels on close-up detail while keeping the distant maps at the configured size.
-                        var resolution = shadowMapIndex == 0 && Game.RenderProcess.UseShadowOwners && shadowMapSize < 2048
-                            ? Math.Min(shadowMapSize * 2, 2048) : shadowMapSize;
-                        ShadowMapRenderTarget[shadowMapIndex] = new RenderTarget2D(Game.RenderProcess.GraphicsDevice, resolution, resolution, false, SurfaceFormat.Rg32, DepthFormat.Depth16, 0, RenderTargetUsage.PreserveContents);
-                        if (!Game.RenderProcess.UseShadowOwners)
+                        ShadowMapRenderTarget[shadowMapIndex] = new RenderTarget2D(Game.RenderProcess.GraphicsDevice, shadowMapSize, shadowMapSize, false, SurfaceFormat.Rg32, DepthFormat.Depth16, 0, RenderTargetUsage.PreserveContents);
+                        if (Game.Settings.ShadowMapBlur)
                             ShadowMap[shadowMapIndex] = new RenderTarget2D(Game.RenderProcess.GraphicsDevice, shadowMapSize, shadowMapSize, false, SurfaceFormat.Rg32, DepthFormat.Depth16, 0, RenderTargetUsage.PreserveContents);
                     }
                 }
@@ -477,9 +475,9 @@ namespace Orts.Viewer3D
             for (var i = 0; i < RenderItems.Length; i++)
                 foreach (var mat in RenderItems[i].Keys)
                     RenderItems[i][mat].Clear();
-            shadowCandidates.Clear();
 
             // Clear out (reset) all of the shadow mapping RenderItem lists.
+            shadowCandidates.Clear();
             if (Game.Settings.DynamicShadows)
             {
                 for (var shadowMapIndex = 0; shadowMapIndex < RenderProcess.ShadowMapCount; shadowMapIndex++)
@@ -496,10 +494,16 @@ namespace Orts.Viewer3D
             if (RenderSurfaceMaterial == null && (viewer.RouteLightPreview == null || viewer.RouteLightPreview.HasRain))
                 RenderSurfaceMaterial = new SpriteBatchMaterial(viewer, BlendState.Opaque);
 
-            if (viewer.Settings.UseMSTSEnv == false)
-                SolarDirection = viewer.World.Sky.SolarDirection;
-            else
+            if (viewer.Settings.UseMSTSEnv)
+            {
                 SolarDirection = viewer.World.MSTSSky.mstsskysolarDirection;
+                LunarDirection = viewer.World.MSTSSky.mstsskylunarDirection;
+            }
+            else
+            {
+                SolarDirection = viewer.World.Sky.SolarDirection;
+                LunarDirection = viewer.World.Sky.LunarDirection;
+            }
 
             ClockTime = viewer.Simulator.ClockTime;
             if (viewer.RouteLightPreview == null)
@@ -667,23 +671,9 @@ namespace Orts.Viewer3D
                     ShadowReceiverBounds[shadowMapIndex] = bounds;
 
                     var width = (float)shadowMapDiameter;
-                    var height = width;
-                    if (shadowMapIndex == 0 && Game.RenderProcess.UseShadowOwners)
-                    {
-                        var fittedWidth = Math.Max(8, 2f * MathF.Ceiling((bounds.Y - bounds.X + 1f) / 2f));
-                        var fittedHeight = Math.Max(8, 2f * MathF.Ceiling((bounds.W - bounds.Z + 1f) / 2f));
-                        if (fittedWidth <= width && fittedHeight <= height)
-                        {
-                            width = fittedWidth;
-                            height = fittedHeight;
-                            shadowMapLocation += ShadowMapX * ((bounds.X + bounds.Y) * 0.5f - Vector3.Dot(ShadowMapX, shadowMapLocation));
-                            shadowMapLocation += ShadowMapY * ((bounds.Z + bounds.W) * 0.5f - Vector3.Dot(ShadowMapY, shadowMapLocation));
-                        }
-                    }
-
                     var shadowMapSize = ShadowMapRenderTarget[shadowMapIndex].Width;
                     var adjustX = (float)Math.IEEERemainder(Vector3.Dot(shadowMapAlignAxisX, shadowMapLocation), width / shadowMapSize);
-                    var adjustY = (float)Math.IEEERemainder(Vector3.Dot(shadowMapAlignAxisY, shadowMapLocation), height / shadowMapSize);
+                    var adjustY = (float)Math.IEEERemainder(Vector3.Dot(shadowMapAlignAxisY, shadowMapLocation), width / shadowMapSize);
                     shadowMapLocation.X -= shadowMapAlignAxisX.X * adjustX;
                     shadowMapLocation.Y -= shadowMapAlignAxisX.Y * adjustX;
                     shadowMapLocation.Z -= shadowMapAlignAxisX.Z * adjustX;
@@ -692,8 +682,8 @@ namespace Orts.Viewer3D
                     shadowMapLocation.Z -= shadowMapAlignAxisY.Z * adjustY;
 
                     ShadowMapLightView[shadowMapIndex] = Matrix.CreateLookAt(shadowMapLocation + viewingDistance * SteppedSolarDirection, shadowMapLocation, Vector3.Up);
-                    ShadowMapLightProj[shadowMapIndex] = Matrix.CreateOrthographic(width, height, 0, viewingDistance + shadowMapDiameter / 2);
-                    var textureCenter = Game.RenderProcess.UseShadowOwners ? 0.5f : 0.5f + 0.5f / shadowMapSize;
+                    ShadowMapLightProj[shadowMapIndex] = Matrix.CreateOrthographic(width, width, 0, viewingDistance + shadowMapDiameter / 2);
+                    var textureCenter = 0.5f + 0.5f / shadowMapSize;
                     ShadowMapLightViewProjShadowProj[shadowMapIndex] = ShadowMapLightView[shadowMapIndex] * ShadowMapLightProj[shadowMapIndex] * new Matrix(0.5f, 0, 0, 0, 0, -0.5f, 0, 0, 0, 0, 1, 0, textureCenter, textureCenter, 0, 1);
                     ShadowMapCenter[shadowMapIndex] = shadowMapLocation;
                 }
@@ -760,11 +750,10 @@ namespace Orts.Viewer3D
             }
 
             if (Game.Settings.DynamicShadows && group == RenderPrimitiveGroup.World &&
-                (material is ForestMaterial || material is SceneryMaterial scenery && scenery.CastsShadow ||
-                 material is TerrainMaterial && (flags & ShapeFlags.ShadowCaster) != 0))
+                IsShadowCaster(flags) && (material is ForestMaterial || material is TerrainMaterial ||
+                material is SceneryMaterial scenery && scenery.CastsShadow))
             {
-                var cascadeCount = ShadowCasterCascadeCount(flags);
-                shadowCandidates.Add((mstsLocation, objectRadius, objectViewingDistance, cascadeCount,
+                shadowCandidates.Add((mstsLocation, objectRadius, objectViewingDistance, RenderProcess.ShadowMapCount,
                     new RenderItem(material, primitive, ref xnaMatrix, flags) { ShadowOwner = shadowOwner }));
             }
         }
@@ -781,20 +770,14 @@ namespace Orts.Viewer3D
                     platformReflectionFrustum.Intersects(new BoundingSphere(center, radius)));
         }
 
-        int ShadowCasterCascadeCount(ShapeFlags flags)
-        {
-            // Full scenery coverage is most visible in the two close cascades.
-            // Route-authored casters and the all-shapes option also cover distant terrain.
-            return (flags & ShapeFlags.ShadowCaster) != 0 || Game.Settings.ShadowAllShapes ?
-                RenderProcess.ShadowMapCount : Math.Min(2, RenderProcess.ShadowMapCount);
-        }
+        static bool IsShadowCaster(ShapeFlags flags) =>
+            (flags & (ShapeFlags.ShadowCaster | ShapeFlags.Wire | ShapeFlags.RoofEquipment)) == ShapeFlags.ShadowCaster;
 
-        internal bool CanCastShadow(Vector3 location, float radius, ShapeFlags flags = ShapeFlags.None)
+        internal bool CanCastShadow(Vector3 location, float radius, ShapeFlags flags)
         {
-            if (!Game.Settings.DynamicShadows)
+            if (!Game.Settings.DynamicShadows || !IsShadowCaster(flags))
                 return false;
-            var cascadeCount = ShadowCasterCascadeCount(flags);
-            for (var i = 0; i < cascadeCount; i++)
+            for (var i = 0; i < RenderProcess.ShadowMapCount; i++)
                 if (IsInShadowMap(i, location, radius, float.MaxValue))
                     return true;
             return false;
@@ -972,18 +955,9 @@ namespace Orts.Viewer3D
                 ref var snapshot = ref renderedCascades[i];
                 var limit = RenderProcess.ShadowMapLimit[i];
                 var movementLimit = RenderProcess.ShadowMapDiameter[i] * 0.03f;
-                var slot = shadowFrameNumber % 4;
-                var scheduled = i switch
-                {
-                    1 => slot == 0,
-                    2 => slot == 1,
-                    3 => slot == 3,
-                    _ => true,
-                };
-                // Nearby train and wire shadows update every frame. Reuse the more
-                // distant maps briefly, paired with the exact matrices used to draw them.
-                if (!Game.RenderProcess.UseShadowOwners || scheduled || snapshot.Frame == 0 ||
-                    snapshot.Tile != shadowCameraTile || snapshot.Limit != limit ||
+                // Keep nearby moving shadows current. Reuse only the more distant maps.
+                var scheduled = i == 0 || shadowFrameNumber % 4 == i - 1;
+                if (scheduled || snapshot.Frame == 0 || snapshot.Tile != shadowCameraTile || snapshot.Limit != limit ||
                     Vector3.DistanceSquared(snapshot.Camera, XNACameraLocation) > movementLimit * movementLimit ||
                     Vector3.Dot(snapshot.Direction, direction) < 0.9986f ||
                     Vector3.Dot(snapshot.Sun, SolarDirection) < 0.9999f ||
@@ -1012,10 +986,6 @@ namespace Orts.Viewer3D
             graphicsDevice.DepthStencilState = DepthStencilState.Default;
             graphicsDevice.BlendState = BlendState.Opaque;
             graphicsDevice.Clear(ClearOptions.DepthBuffer | ClearOptions.Target, Color.White, 1, 0);
-            var lightProjection = ShadowMapLightProj[shadowMapIndex];
-            var mapExtent = 2f / Math.Min(lightProjection.M11, lightProjection.M22);
-            ShadowMapMaterial.ConfigureCasters(Game.RenderProcess.UseShadowOwners, mapExtent,
-                ShadowMapRenderTarget[shadowMapIndex].Width);
 
             ShadowMapMaterial.SetState(graphicsDevice, ShadowMapMaterial.Mode.Normal);
             if (logging) Console.WriteLine("      {0,-5} * SceneryMaterial (normal)", RenderShadowSceneryItems[shadowMapIndex].Count);
@@ -1040,7 +1010,7 @@ namespace Orts.Viewer3D
 #endif
             graphicsDevice.SetRenderTarget(null);
 
-            if (Game.Settings.ShadowMapBlur && !Game.RenderProcess.UseShadowOwners)
+            if (Game.Settings.ShadowMapBlur)
             {
                 ShadowMap[shadowMapIndex] = ShadowMapMaterial.ApplyBlur(graphicsDevice, ShadowMap[shadowMapIndex], ShadowMapRenderTarget[shadowMapIndex]);
 #if DEBUG_RENDER_STATE
@@ -1077,7 +1047,6 @@ namespace Orts.Viewer3D
                 device.Clear(ClearOptions.Target | ClearOptions.DepthBuffer, Color.Black, 1, 0);
                 device.BlendState = BlendState.Opaque;
                 device.DepthStencilState = DepthStencilState.Default;
-                ShadowMapMaterial.ConfigureCasters(false, 0, 1);
                 ShadowMapMaterial.SetState(device, ShadowMapMaterial.Mode.RoutePick);
                 foreach (var pair in RenderItems[(int)RenderPrimitiveSequence.WorldOpaque])
                 {
@@ -1286,10 +1255,10 @@ namespace Orts.Viewer3D
 
         void DrawSimple(GraphicsDevice graphicsDevice, bool logging)
         {
+            SceneryShader?.SetWetEffects(Game.Settings);
             if (materials?.WaterShader is WaterShader waterShader)
             {
                 SceneryShader.SetWetReflection(null, Matrix.Identity, 0f);
-                SceneryShader.SetWetEffects(Game.Settings.PlatformPuddles, Game.Settings.GetWetReflectionStrength());
                 SceneryShader.SetRouteWetSurfaces(materials.RouteAppearance);
                 bool riverVisible = FpsPassTest.RiverEnabled && Camera != null && float.IsFinite(waterDistanceSquared) && CameraLocation.Y >= waterHeight;
                 var river = materials.RiverReflection;
@@ -1451,8 +1420,7 @@ namespace Orts.Viewer3D
         void DrawSequences(GraphicsDevice graphicsDevice, bool logging, bool usePostProcessing)
         {
             if (Game.Settings.DynamicShadows && (RenderProcess.ShadowMapCount > 0) && SceneryShader != null)
-                SceneryShader.SetShadowMap(sampledShadowProjections, ShadowMap, RenderProcess.ShadowMapLimit,
-                    Game.RenderProcess.UseShadowOwners);
+                SceneryShader.SetShadowMap(sampledShadowProjections, ShadowMap, RenderProcess.ShadowMapLimit, false);
 
             SceneryShader?.Parameters["CabRainSceneAvailable"]?.SetValue(0f);
             float reflectionStrength = Game.Settings.GetWetReflectionStrength();

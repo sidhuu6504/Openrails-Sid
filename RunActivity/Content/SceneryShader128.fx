@@ -76,6 +76,7 @@ float3 LightningTint;
 float WetSurfaceKind;
 float PlatformPuddlesEnabled;
 float WetReflectionStrength;
+float4 WetReflectionReceivers = float4(1, 1, 1, 1); // Train, track, terrain, platform.
 float3 RoutePlatformWet;
 float3 RouteTrainWet;
 float3 RouteTerrainWet;
@@ -1338,6 +1339,14 @@ float4 WetTrainEnvironment(float3 world, float3 reflectedDirection, float blur)
     return SampleWetReflection(projected, 0, blur, 1.0f);
 }
 
+float WetReflectionReceiver()
+{
+    if (WetSurfaceKind < 1.5f) return WetReflectionReceivers.x;
+    if (WetSurfaceKind < 2.5f) return WetReflectionReceivers.y;
+    if (WetSurfaceKind < 4.5f) return WetReflectionReceivers.z;
+    return WetReflectionReceivers.w;
+}
+
 void _PSApplyWetSurface(inout float3 color, in VERTEX_OUTPUT input)
 {
     [branch] if (WetSurfaceKind < 0.5f || WetWeather.x <= 0.001f) return;
@@ -1352,7 +1361,8 @@ void _PSApplyWetSurface(inout float3 color, in VERTEX_OUTPUT input)
     bool train = WetSurfaceKind < 1.5f;
     bool track = WetSurfaceKind > 1.5f && WetSurfaceKind < 2.5f;
     float3 profile = platform ? RoutePlatformWet : train ? RouteTrainWet : RouteTerrainWet;
-    float reflectionStrength = WetReflectionStrength * profile.y;
+    float receiver = WetReflectionReceiver();
+    float reflectionStrength = WetReflectionStrength * profile.y * receiver;
     rain = saturate(rain * profile.z);
     float3 world = input.RelPosition.xyz + ViewerPos;
     float2 worldXZ = world.xz + WetWeather.zw;
@@ -1398,7 +1408,7 @@ void _PSApplyWetSurface(inout float3 color, in VERTEX_OUTPUT input)
     float coat = train ? lerp(2.2f, 2.8f, upward) : track ? 1.9f : 1.0f;
     color += lerp(skyLuma.xxx, sky, platform ? 0.12f : 0.35f) *
         ((0.07f + 0.27f * grazing) * coat * wetness * reflectionStrength);
-    color += glint * (0.14f * coat * wetness * reflectionStrength + 0.19f * puddle);
+    color += glint * (0.14f * coat * wetness * reflectionStrength + 0.19f * puddle * receiver);
 
     [branch] if (puddle < 0.12f)
     {
@@ -1686,7 +1696,7 @@ SceneReflectionOutput WriteSceneReflection(float4 color, VERTEX_OUTPUT input)
         if (normal.z < 0)
             packed = (1 - abs(packed.yx)) * float2(packed.x < 0 ? -1 : 1, packed.y < 0 ? -1 : 1);
         float weight = 0;
-        if (WetSurfaceKind >= 0.5f)
+        if (WetSurfaceKind >= 0.5f && WetReflectionReceiver() > 0.5f)
         {
             // Dry materials, underframes and distant surfaces only contribute hit depth.
             float exposure = smoothstep(-0.62f, 0.04f, normalize(input.Normal_Light.xyz).y);

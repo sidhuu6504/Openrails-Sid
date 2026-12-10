@@ -49,6 +49,10 @@ namespace Menu
         }
 
         readonly CheckBox wetReflections = new CheckBox();
+        readonly CheckBox trainReflections = new CheckBox();
+        readonly CheckBox trackReflections = new CheckBox();
+        readonly CheckBox terrainReflections = new CheckBox();
+        readonly CheckBox platformReflections = new CheckBox();
         readonly CheckBox platformPuddles = new CheckBox();
         readonly NumericUpDown reflectionIntensity = new NumericUpDown();
         readonly CheckBox sceneEdgeAntialiasing = new CheckBox();
@@ -60,7 +64,7 @@ namespace Menu
             var layout = new TableLayoutPanel
             {
                 Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(12),
-                ColumnCount = 2, RowCount = 4,
+                ColumnCount = 2, RowCount = 8,
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -69,6 +73,23 @@ namespace Menu
             wetReflections.Checked = Settings.WetReflections;
             layout.Controls.Add(wetReflections, 0, 0);
             layout.SetColumnSpan(wetReflections, 2);
+
+            AddReflectionOption(trainReflections, catalog.GetString("Train reflections"), Settings.TrainReflections, 1);
+            AddReflectionOption(trackReflections, catalog.GetString("Track reflections"), Settings.TrackReflections, 2);
+            AddReflectionOption(terrainReflections, catalog.GetString("Terrain reflections"), Settings.TerrainReflections, 3);
+            AddReflectionOption(platformReflections, catalog.GetString("Platform reflections"), Settings.PlatformReflections, 4);
+
+            void AddReflectionOption(CheckBox option, string label, bool enabled, int row)
+            {
+                option.AutoSize = true;
+                option.Text = label;
+                option.Checked = enabled;
+                option.Enabled = wetReflections.Checked;
+                option.Margin = new Padding(20, 3, 3, 3);
+                wetReflections.CheckedChanged += (_, _) => option.Enabled = wetReflections.Checked;
+                layout.Controls.Add(option, 0, row);
+                layout.SetColumnSpan(option, 2);
+            }
 
             var reflectionLabel = new Label
             {
@@ -83,18 +104,18 @@ namespace Menu
             reflectionIntensity.AccessibleName = reflectionLabel.Text;
             reflectionIntensity.Enabled = wetReflections.Checked;
             wetReflections.CheckedChanged += (_, _) => reflectionIntensity.Enabled = wetReflections.Checked;
-            layout.Controls.Add(reflectionLabel, 0, 1);
-            layout.Controls.Add(reflectionIntensity, 1, 1);
+            layout.Controls.Add(reflectionLabel, 0, 5);
+            layout.Controls.Add(reflectionIntensity, 1, 5);
 
             platformPuddles.AutoSize = true;
             platformPuddles.Text = catalog.GetString("Platform puddles");
             platformPuddles.Checked = Settings.PlatformPuddles;
-            layout.Controls.Add(platformPuddles, 0, 2);
+            layout.Controls.Add(platformPuddles, 0, 6);
             layout.SetColumnSpan(platformPuddles, 2);
             sceneEdgeAntialiasing.AutoSize = true;
             sceneEdgeAntialiasing.Text = catalog.GetString("3D scene edge anti-aliasing");
             sceneEdgeAntialiasing.Checked = Settings.SceneEdgeAntialiasing;
-            layout.Controls.Add(sceneEdgeAntialiasing, 0, 3);
+            layout.Controls.Add(sceneEdgeAntialiasing, 0, 7);
             layout.SetColumnSpan(sceneEdgeAntialiasing, 2);
             tabPageSceneEffects.Controls.Add(layout);
         }
@@ -497,6 +518,10 @@ namespace Menu
             Settings.AntiAliasing = trackAntiAliasing.Value;
             Settings.SceneReflectionIntensity = (int)reflectionIntensity.Value;
             Settings.WetReflections = wetReflections.Checked;
+            Settings.TrainReflections = trainReflections.Checked;
+            Settings.TrackReflections = trackReflections.Checked;
+            Settings.TerrainReflections = terrainReflections.Checked;
+            Settings.PlatformReflections = platformReflections.Checked;
             Settings.PlatformPuddles = platformPuddles.Checked;
             Settings.SceneEdgeAntialiasing = sceneEdgeAntialiasing.Checked;
 

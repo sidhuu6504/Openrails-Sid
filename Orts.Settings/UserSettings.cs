@@ -190,9 +190,23 @@ namespace ORTS.Settings
         public bool WetReflections { get; set; }
 
         [Default(true)]
+        public bool TrainReflections { get; set; }
+
+        [Default(true)]
+        public bool TrackReflections { get; set; }
+
+        [Default(true)]
+        public bool TerrainReflections { get; set; }
+
+        [Default(true)]
+        public bool PlatformReflections { get; set; }
+
+        [Default(true)]
         public bool PlatformPuddles { get; set; }
 
-        public float GetWetReflectionStrength() => WetReflections ? Math.Clamp(SceneReflectionIntensity / 100f, 0f, 1f) : 0f;
+        public float GetWetReflectionStrength() => WetReflections &&
+            (TrainReflections || TrackReflections || TerrainReflections || PlatformReflections)
+            ? Math.Clamp(SceneReflectionIntensity / 100f, 0f, 1f) : 0f;
 
         [Default(true)]
         public bool SceneEdgeAntialiasing { get; set; }

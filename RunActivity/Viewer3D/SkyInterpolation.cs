@@ -20,76 +20,26 @@ using Microsoft.Xna.Framework;
 
 namespace Orts.Viewer3D
 {
-    public class SkyInterpolation
+    internal static class SkyInterpolation
     {
-        // Size of the sun- and moon-position lookup table arrays.
-        // Must be an integral divisor of 1440 (which is the number of minutes in a day).
-        public int MaxSteps = 72;
-        public double OldClockTime;
-        public int Step1;
-        public int Step2;
+        internal const int Steps = 72;
+        const double SecondsPerDay = 24 * 60 * 60;
+        const double SecondsPerStep = SecondsPerDay / Steps;
 
-        static float DaylightOffsetS => (float)Program.Viewer.World.WeatherControl.DaylightOffset * 60 * 60;
-
-        public void SetSunAndMoonDirection(ref Vector3 solarDirection, ref Vector3 lunarDirection, Vector3[] solarPosArray, Vector3[] lunarPosArray, double clockTime)
+        internal static void GetDirections(Vector3[] solarPositions, Vector3[] lunarPositions, double clockTime,
+            int daylightOffsetHours, out Vector3 solarDirection, out Vector3 lunarDirection)
         {
-            // Current solar and lunar position are calculated by interpolation in the lookup arrays.
-            // The arrays have intervals of 1200 secs or 20 mins.
-            // Using the Lerp() function, so need to calculate the in-between differential
-            // The rest of this increments/decrements the array indices and checks for overshoot/undershoot.
-            while (clockTime >= (OldClockTime - DaylightOffsetS + 1200))
-            {
-                // Plus key to skip time forwards
-                OldClockTime += 1200;
-                Step1++;
-                Step2++;
-                if (Step2 >= MaxSteps)
-                {
-                    Step2 = 0;
-                }
+            double seconds = (clockTime + daylightOffsetHours * 3600d) % SecondsPerDay;
+            if (seconds < 0)
+                seconds += SecondsPerDay;
 
-                if (Step1 >= MaxSteps)
-                {
-                    Step1 = 0;
-                }
-            }
-
-            if (clockTime <= (OldClockTime - DaylightOffsetS))
-            {
-                // Minus key to skip time backwards
-                OldClockTime -= 1200;
-                Step1--;
-                Step2--;
-                if (Step1 < 0)
-                {
-                    Step1 = MaxSteps - 1;
-                }
-
-                if (Step2 < 0)
-                {
-                    Step2 = MaxSteps - 1;
-                }
-            }
-
-            var diff = CelestialDiff(clockTime);
-            solarDirection.X = MathHelper.Lerp(solarPosArray[Step1].X, solarPosArray[Step2].X, diff);
-            solarDirection.Y = MathHelper.Lerp(solarPosArray[Step1].Y, solarPosArray[Step2].Y, diff);
-            solarDirection.Z = MathHelper.Lerp(solarPosArray[Step1].Z, solarPosArray[Step2].Z, diff);
-            lunarDirection.X = MathHelper.Lerp(lunarPosArray[Step1].X, lunarPosArray[Step2].X, diff);
-            lunarDirection.Y = MathHelper.Lerp(lunarPosArray[Step1].Y, lunarPosArray[Step2].Y, diff);
-            lunarDirection.Z = MathHelper.Lerp(lunarPosArray[Step1].Z, lunarPosArray[Step2].Z, diff);
-        }
-
-        /// <summary>
-        /// Returns the advance of time in units of 20 mins (1200 seconds).
-        /// Allows for an offset in hours that can be set with the corresponding in-game keybinds.
-        /// This is a user convenience to reveal in daylight what might be hard to see at night.
-        /// </summary>
-        /// <returns>The advance of time in units of 20 mins (1200 seconds).</returns>
-        float CelestialDiff(double clockTime)
-        {
-            var diffS = clockTime - (OldClockTime - DaylightOffsetS);
-            return (float)diffS / 1200;
+            // Resolve the samples from the current clock even after a rewind or a midnight crossing.
+            double position = seconds / SecondsPerStep;
+            int first = (int)position % Steps;
+            int second = (first + 1) % Steps;
+            float fraction = (float)(position - (int)position);
+            solarDirection = Vector3.Normalize(Vector3.Lerp(solarPositions[first], solarPositions[second], fraction));
+            lunarDirection = Vector3.Normalize(Vector3.Lerp(lunarPositions[first], lunarPositions[second], fraction));
         }
     }
 }

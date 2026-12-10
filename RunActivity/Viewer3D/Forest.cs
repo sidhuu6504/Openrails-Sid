@@ -440,7 +440,6 @@ namespace Orts.Viewer3D
                 foreach (var item in renderItems)
                 {
                     shader.SetMatrix(item.XNAMatrix, ref XNAViewMatrix, ref XNAProjectionMatrix);
-                    shader.SetShadowReceiver(item.ShadowOwner);
                     shader.ZBias = item.RenderPrimitive.ZBias;
                     ShaderPasses.Current.Apply();
 

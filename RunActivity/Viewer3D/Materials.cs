@@ -545,6 +545,8 @@ namespace Orts.Viewer3D
         }
 
         internal Vector3 sunDirection;
+        internal Vector3 SceneLunarDirection { get; private set; }
+        internal double SceneClockTime { get; private set; }
         bool lastLightState;
         double fadeStartTimer;
         float fadeDuration = -1;
@@ -641,16 +643,22 @@ namespace Orts.Viewer3D
 
         internal void UpdateShaders(RenderFrame frame)
         {
-            bool mstsEnvironment = Viewer.Settings.UseMSTSEnv;
-            sunDirection = mstsEnvironment ? Viewer.World.MSTSSky.mstsskysolarDirection : Viewer.World.Sky.SolarDirection;
+            sunDirection = frame.SolarDirection;
+            SceneLunarDirection = frame.LunarDirection;
+            SceneClockTime = frame.ClockTime;
 
             SceneryShader.SetLightVector_ZFar(sunDirection, Viewer.Settings.ViewingDistance);
             var night = frame.Appearance;
             SceneMoonlight = night.Moonlight;
-            float moonHeight = mstsEnvironment ? Viewer.World.MSTSSky.mstsskylunarDirection.Y : Viewer.World.Sky.LunarDirection.Y;
-            float moonVisibility = MathHelper.SmoothStep(0f, 1f, Math.Clamp(moonHeight / 0.3f, 0f, 1f))
-                * (1f - frame.OvercastFactor) * (1f - frame.RainStrength);
-            SceneryShader.SetNightAmbient(night.Darkness, 0.08f * (night.Moonlight - 1f) * moonVisibility);
+            float moonHeight = SceneLunarDirection.Y;
+            float moonAmbient = 0f;
+            if (night.Moonlight != 1f && float.IsFinite(moonHeight) && moonHeight > 0f)
+            {
+                float moonVisibility = MathHelper.SmoothStep(0f, 1f, Math.Clamp(moonHeight / 0.3f, 0f, 1f))
+                    * (1f - frame.OvercastFactor) * (1f - frame.RainStrength);
+                moonAmbient = 0.08f * (night.Moonlight - 1f) * moonVisibility;
+            }
+            SceneryShader.SetNightAmbient(night.Darkness, moonAmbient);
             float visibility = frame.FogVisibilityM;
             SceneryShader.SetHeadlightFog(frame.FogMedium.Y, frame.CabHeadlightView);
             SceneryShader.SetWetWeather(new Vector4(frame.RainStrength, (float)(Viewer.RealTime % 3600.0),
@@ -1137,7 +1145,6 @@ namespace Orts.Viewer3D
                     shader.SetSignalCastReceiver(item.Flags);
                     shader.SetWetSurface(!Viewer.MaterialManager.RenderingWaterReflection && item.RainDraw == null
                         ? WetSurfaceKind(item.Flags) : 0f);
-                    shader.SetShadowReceiver(item.ShadowOwner, (item.Flags & ShapeFlags.Train) != 0 && CastsShadow);
                     shader.Parameters["CabRainPaneCount"]?.SetValue(0);
                     if (item.RainDraw is CabRain.DrawState rain && GetBlending() && !graphicsDevice.DepthStencilState.DepthBufferWriteEnable)
                         rain.Rain.Bind(shader, graphicsDevice, TexturePath, rain.CabWorld,
@@ -1159,7 +1166,6 @@ namespace Orts.Viewer3D
             }
             shader.SetSignalCastReceiver(ShapeFlags.None);
             shader.SetWetSurface(0f);
-            shader.SetShadowReceiver(0);
             shader.Parameters["CabRainPaneCount"]?.SetValue(0);
         }
 
@@ -1263,15 +1269,6 @@ namespace Orts.Viewer3D
         readonly EffectPass uninstancedBlockerPass;
         VertexBuffer BlurVertexBuffer;
         Mode currentMode;
-        bool useOwners;
-        float wireExpansion;
-
-        internal void ConfigureCasters(bool owners, float mapExtent, int resolution)
-        {
-            useOwners = owners;
-            wireExpansion = MathHelper.Clamp(0.45f * mapExtent / resolution - 0.009f, 0f, 0.025f);
-        }
-
         public enum Mode
         {
             Normal,
@@ -1325,15 +1322,14 @@ namespace Orts.Viewer3D
                 foreach (var item in renderItems)
                 {
                     var wvp = item.XNAMatrix * viewproj;
-                    var isWire = (item.Flags & ShapeFlags.Wire) != 0;
-                    var doubleSided = isWire || item.Material is SceneryMaterial scenery && scenery.DoubleSidedShadow;
+                    var doubleSided = item.Material is SceneryMaterial scenery && scenery.DoubleSidedShadow;
                     graphicsDevice.RasterizerState = currentMode == Mode.Blocker ? RasterizerState.CullClockwise :
                         doubleSided || currentMode == Mode.Forest || currentMode == Mode.RoutePick ? RasterizerState.CullNone : RasterizerState.CullCounterClockwise;
                     var shadowTexture = item.Material.GetShadowTexture();
                     shader.SetData(ref wvp, shadowTexture);
                     float alphaCutoff = item.Material is SceneryMaterial surface ? surface.ShadowAlphaCutoff : 0.5f;
                     if (currentMode == Mode.RoutePick && shadowTexture == null) alphaCutoff = 0;
-                    shader.SetCaster(item.ShadowOwner, isWire ? wireExpansion : 0f, useOwners, alphaCutoff);
+                    shader.SetCaster(0, 0f, false, alphaCutoff);
                     // These concrete primitives bind the shared identity instance matrix.
                     var primitiveType = item.RenderPrimitive.GetType();
                     var pass = ShaderPasses.Current;
