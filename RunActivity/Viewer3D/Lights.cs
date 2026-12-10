@@ -1556,6 +1556,7 @@ namespace Orts.Viewer3D
 
         public override void Render(GraphicsDevice graphicsDevice, IEnumerable<RenderItem> renderItems, ref Matrix XNAViewMatrix, ref Matrix XNAProjectionMatrix)
         {
+            if (Processes.FpsInvestigation.Off("emissive")) return;
             var shader = Viewer.MaterialManager.LightGlowShader;
 
             foreach (var pass in shader.CurrentTechnique.Passes)

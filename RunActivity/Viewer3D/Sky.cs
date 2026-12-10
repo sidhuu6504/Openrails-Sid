@@ -41,9 +41,8 @@ namespace Orts.Viewer3D
 
         readonly Viewer Viewer;
         readonly Material Material;
-        readonly Vector3[] SolarPositionCache = new Vector3[72];
-        readonly Vector3[] LunarPositionCache = new Vector3[72];
-        readonly SkyInterpolation SkyInterpolation = new SkyInterpolation();
+        readonly Vector3[] SolarPositionCache = new Vector3[SkyInterpolation.Steps];
+        readonly Vector3[] LunarPositionCache = new Vector3[SkyInterpolation.Steps];
 
         public SkyViewer(Viewer viewer)
         {
@@ -56,7 +55,8 @@ namespace Orts.Viewer3D
 
         public void PrepareFrame(RenderFrame frame, ElapsedTime elapsedTime)
         {
-            SkyInterpolation.SetSunAndMoonDirection(ref SolarDirection, ref LunarDirection, SolarPositionCache, LunarPositionCache, Viewer.Simulator.ClockTime);
+            SkyInterpolation.GetDirections(SolarPositionCache, LunarPositionCache, Viewer.Simulator.ClockTime,
+                Viewer.World.WeatherControl.DaylightOffset, out SolarDirection, out LunarDirection);
 
             var xnaSkyWorldLocation = Matrix.CreateTranslation(Viewer.Camera.Location * new Vector3(1, 1, -1));
             frame.AddPrimitive(Material, Primitive, RenderPrimitiveGroup.Sky, ref xnaSkyWorldLocation);
@@ -65,16 +65,6 @@ namespace Orts.Viewer3D
         public void LoadPrep()
         {
             WorldLatLon.ConvertWTC(Viewer.Camera.TileX, Viewer.Camera.TileZ, Viewer.Camera.Location, ref Latitude, ref Longitude);
-
-            // First time around, initialize the following items:
-            SkyInterpolation.OldClockTime = Viewer.Simulator.ClockTime % 86400;
-            while (SkyInterpolation.OldClockTime < 0)
-            {
-                SkyInterpolation.OldClockTime += 86400;
-            }
-
-            SkyInterpolation.Step1 = SkyInterpolation.Step2 = (int)(SkyInterpolation.OldClockTime / 1200);
-            SkyInterpolation.Step2 = SkyInterpolation.Step2 < SkyInterpolation.MaxSteps - 1 ? SkyInterpolation.Step2 + 1 : 0; // limit to max. steps in case activity starts near midnight
 
             // And the rest depends on the weather (which is changeable)
             Viewer.Simulator.WeatherChanged += (sender, e) => WeatherChanged();
@@ -97,10 +87,10 @@ namespace Orts.Viewer3D
             date.Year = 2017;
 
             // Fill in the sun- and moon-position lookup tables
-            for (var i = 0; i < SkyInterpolation.MaxSteps; i++)
+            for (var i = 0; i < SkyInterpolation.Steps; i++)
             {
-                SolarPositionCache[i] = SunMoonPos.SolarAngle(Latitude, Longitude, Viewer.ENVFile.Sun, (float)i / SkyInterpolation.MaxSteps, date);
-                LunarPositionCache[i] = SunMoonPos.LunarAngle(Latitude, Longitude, (float)i / SkyInterpolation.MaxSteps, date);
+                SolarPositionCache[i] = SunMoonPos.SolarAngle(Latitude, Longitude, Viewer.ENVFile.Sun, (float)i / SkyInterpolation.Steps, date);
+                LunarPositionCache[i] = SunMoonPos.LunarAngle(Latitude, Longitude, (float)i / SkyInterpolation.Steps, date);
             }
 
             // Phase of the moon is generated at random, but moon dog only occurs in winter
@@ -375,8 +365,8 @@ namespace Orts.Viewer3D
 
             SkyShader.Random = Viewer.World.Sky.MoonPhase; // Keep setting this before LightVector for the preshader to work correctly
             SkyShader.MoonlightLevel = Viewer.MaterialManager.SceneMoonlight;
-            SkyShader.LightVector = Viewer.World.Sky.SolarDirection;
-            SkyShader.Time = (float)Viewer.Simulator.ClockTime / 100000;
+            SkyShader.LightVector = Viewer.MaterialManager.sunDirection;
+            SkyShader.Time = (float)Viewer.MaterialManager.SceneClockTime / 100000;
             SkyShader.MoonScale = SkyPrimitive.RadiusM / 20;
             SkyShader.CloudScalePosition = Viewer.World.WeatherControl.CloudScalePosition;
 
@@ -386,7 +376,7 @@ namespace Orts.Viewer3D
             }
 
             var xnaSkyView = XNAViewMatrix * Camera.XNASkyProjection;
-            var xnaMoonMatrix = Matrix.CreateTranslation(Viewer.World.Sky.LunarDirection * SkyPrimitive.RadiusM);
+            var xnaMoonMatrix = Matrix.CreateTranslation(Viewer.MaterialManager.SceneLunarDirection * SkyPrimitive.RadiusM);
             var xnaMoonView = xnaMoonMatrix * xnaSkyView;
             SkyShader.SetViewMatrix(ref XNAViewMatrix);
 

@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -91,7 +91,13 @@ namespace Orts.Processes
 #endif
             TimeRunning.Start();
             if (ProcessThread != null)
-                LastCPU = ProcessThread.TotalProcessorTime;
+            {
+                try { LastCPU = ProcessThread.TotalProcessorTime; }
+                catch (InvalidOperationException) when (Viewer3D.Processes.FpsInvestigation.Active)
+                {
+                    ProcessThread = null;
+                }
+            }
         }
 
         public void Stop()
@@ -101,7 +107,13 @@ namespace Orts.Processes
 #endif
             TimeRunning.Stop();
             if (ProcessThread != null)
-                TimeCPU += ProcessThread.TotalProcessorTime - LastCPU;
+            {
+                try { TimeCPU += ProcessThread.TotalProcessorTime - LastCPU; }
+                catch (InvalidOperationException) when (Viewer3D.Processes.FpsInvestigation.Active)
+                {
+                    ProcessThread = null;
+                }
+            }
         }
 
         public void Mark()

@@ -36,6 +36,7 @@ namespace Orts.Viewer3D
         readonly int TileX, TileZ, Size;
         readonly float BaseWaterHeight;
         readonly Microsoft.Xna.Framework.BoundingBox WaterBounds;
+        Microsoft.Xna.Framework.BoundingBox[] probePatches;
         readonly VertexBuffer VertexBuffer;
         readonly IndexBuffer IndexBuffer;
         readonly int PrimitiveCount;
@@ -78,6 +79,16 @@ namespace Orts.Viewer3D
                     if (!frame.IsWaterVisible(visibleBounds))
                         continue;
 
+                    if (probePatches != null)
+                    {
+                        frame.ProbeWaterBounds++;
+                        foreach (var patch in probePatches)
+                        {
+                            if (!frame.IsWaterVisible(new Microsoft.Xna.Framework.BoundingBox(patch.Min + offset, patch.Max + offset)))
+                                continue;
+                            frame.ProbeWaterPatches++;
+                        }
+                    }
                     frame.AddPrimitive(waterLayer.Value, this, RenderPrimitiveGroup.World, ref xnaMatrix);
                     var camera = Viewer.Camera.Location;
                     camera.Z = -camera.Z;
@@ -169,6 +180,21 @@ namespace Orts.Viewer3D
                 max = Vector3.Max(max, position);
             }
             bounds = indexData.Count > 0 ? new Microsoft.Xna.Framework.BoundingBox(min, max) : default;
+            if (Processes.FpsInvestigation.WaterProbe)
+            {
+                probePatches = new Microsoft.Xna.Framework.BoundingBox[indexData.Count / 6];
+                for (int patch = 0; patch < probePatches.Length; patch++)
+                {
+                    Vector3 lo = new(float.PositiveInfinity), hi = new(float.NegativeInfinity);
+                    for (int vertex = 0; vertex < 6; vertex++)
+                    {
+                        var point = vertexData[indexData[patch * 6 + vertex]].Position;
+                        lo = Vector3.Min(lo, point);
+                        hi = Vector3.Max(hi, point);
+                    }
+                    probePatches[patch] = new Microsoft.Xna.Framework.BoundingBox(lo, hi);
+                }
+            }
 
             vertexBuffer = new VertexBuffer(graphicsDevice, typeof(VertexPositionNormalTexture), vertexData.Count, BufferUsage.WriteOnly);
             vertexBuffer.SetData(vertexData.ToArray());

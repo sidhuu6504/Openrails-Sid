@@ -123,6 +123,7 @@ namespace Orts.Viewer3D
         public object ItemData;
         internal CabRain.DrawState RainDraw;
         internal int ShadowOwner;
+        internal int RiverCaster;
 
         public RenderItem(Material material, RenderPrimitive renderPrimitive, ref Matrix xnaMatrix, ShapeFlags flags, object itemData = null)
         {
@@ -133,6 +134,7 @@ namespace Orts.Viewer3D
             ItemData = itemData;
             RainDraw = null;
             ShadowOwner = 0;
+            RiverCaster = 0;
         }
 
         public class Comparer : IComparer<RenderItem>
@@ -327,6 +329,8 @@ namespace Orts.Viewer3D
         float platformReflectionHeight;
         float waterHeight;
         float waterDistanceSquared = float.PositiveInfinity;
+        internal int ProbeWaterBounds, ProbeWaterPatches;
+        internal readonly RiverCasterCulling RiverCasters = new();
         SpriteBatch CabRainSceneCopy;
         internal CabRain ActiveCabRain;
         SpriteBatchMaterial RenderSurfaceMaterial;
@@ -357,8 +361,9 @@ namespace Orts.Viewer3D
         public bool IsScreenChanged { get; internal set; }
         ShadowMapMaterial ShadowMapMaterial;
         SceneryShader SceneryShader;
-        Vector3 SolarDirection;
-        double ClockTime;
+        internal Vector3 SolarDirection { get; private set; }
+        internal Vector3 LunarDirection { get; private set; }
+        internal double ClockTime { get; private set; }
         internal float OvercastFactor { get; private set; }
         internal float RainStrength { get; private set; }
         internal float RainAtmosphere { get; private set; }
@@ -443,6 +448,8 @@ namespace Orts.Viewer3D
         public void Clear()
         {
             ActiveCabRain = null;
+            ProbeWaterBounds = ProbeWaterPatches = 0;
+            RiverCasters.Clear();
             waterDistanceSquared = float.PositiveInfinity;
             platformReflectionDistanceSquared = float.PositiveInfinity;
             trackReflectionDistanceSquared = float.PositiveInfinity;
@@ -488,10 +495,16 @@ namespace Orts.Viewer3D
             if (RenderSurfaceMaterial == null && (viewer.RouteLightPreview == null || viewer.RouteLightPreview.HasRain))
                 RenderSurfaceMaterial = new SpriteBatchMaterial(viewer, BlendState.Opaque);
 
-            if (viewer.Settings.UseMSTSEnv == false)
-                SolarDirection = viewer.World.Sky.SolarDirection;
-            else
+            if (viewer.Settings.UseMSTSEnv)
+            {
                 SolarDirection = viewer.World.MSTSSky.mstsskysolarDirection;
+                LunarDirection = viewer.World.MSTSSky.mstsskylunarDirection;
+            }
+            else
+            {
+                SolarDirection = viewer.World.Sky.SolarDirection;
+                LunarDirection = viewer.World.Sky.LunarDirection;
+            }
 
             ClockTime = viewer.Simulator.ClockTime;
             if (viewer.RouteLightPreview == null)
@@ -515,7 +528,9 @@ namespace Orts.Viewer3D
             float nightRain = (1f - fogLightDaylight) * MathHelper.SmoothStep(0f, 1f, RainStrength / 0.12f);
             OvercastFactor = MathHelper.Lerp(OvercastFactor, 0f, nightRain);
             materials = viewer.MaterialManager;
-            Lightning = materials.Lightning.Update(viewer.Simulator.GameTime, RainStrength, viewer.Camera);
+            Lightning = FpsInvestigation.Off("lightning") ? default :
+                FpsInvestigation.FlashAt > 0 ? StormLightning.BenchmarkFlash(ClockTime - FpsInvestigation.FlashAt, viewer.Camera) :
+                materials.Lightning.Update(viewer.Simulator.GameTime, RainStrength, viewer.Camera);
             FogMedium = FogWeather.Medium(FogVisibilityM, daylight);
             SunAtmosphere = new SolarAtmosphere(ClockTime, SolarDirection.Y, OvercastFactor, FogVisibilityM,
                 weather.PrecipitationIntensityPPSPM2);
@@ -695,11 +710,32 @@ namespace Orts.Viewer3D
         [CallOnThread("Updater")]
         public void AddAutoPrimitive(Vector3 mstsLocation, float objectRadius, float objectViewingDistance, Material material, RenderPrimitive primitive, RenderPrimitiveGroup group, ref Matrix xnaMatrix, ShapeFlags flags, object itemData = null, CabRain.DrawState rain = null, int shadowOwner = 0)
         {
+            int untracked = 0;
+            AddAutoPrimitive(mstsLocation, objectRadius, objectViewingDistance, material, primitive, group,
+                ref xnaMatrix, flags, itemData, rain, shadowOwner, ref untracked, false);
+        }
+
+        [CallOnThread("Updater")]
+        internal void AddAutoPrimitive(Vector3 mstsLocation, float objectRadius, float objectViewingDistance, Material material,
+            RenderPrimitive primitive, RenderPrimitiveGroup group, ref Matrix xnaMatrix, ShapeFlags flags, object itemData,
+            CabRain.DrawState rain, int shadowOwner, ref int riverCaster, bool trackRiverCaster = true)
+        {
             if (float.IsPositiveInfinity(objectViewingDistance) || (Camera != null && Camera.InRange(mstsLocation, objectRadius, objectViewingDistance)))
             {
                 bool inView = Camera != null && Camera.InFov(mstsLocation, objectRadius);
                 if (inView)
-                    AddPrimitive(material, primitive, group, ref xnaMatrix, flags, itemData, rain, shadowOwner);
+                {
+                    int itemCaster = 0;
+                    if (RiverCasterCulling.Enabled && trackRiverCaster && float.IsFinite(waterDistanceSquared) &&
+                        group == RenderPrimitiveGroup.World && (flags & ShapeFlags.Train) != 0 && itemData == null &&
+                        material is SceneryMaterial && primitive.ZBias >= 0 && primitive.ZBias <= 1 &&
+                        primitive.GetType() == typeof(ShapePrimitive))
+                    {
+                        riverCaster = RiverCasters.Add(riverCaster, (ShapePrimitive)primitive, xnaMatrix);
+                        itemCaster = riverCaster;
+                    }
+                    AddPrimitive(material, primitive, group, ref xnaMatrix, flags, itemData, rain, shadowOwner, itemCaster);
+                }
 
                 bool platformSurface = (flags & ShapeFlags.PlatformSurface) != 0;
                 bool trackSurface = (flags & ShapeFlags.Track) != 0;
@@ -810,7 +846,7 @@ namespace Orts.Viewer3D
         }
 
         [CallOnThread("Updater")]
-        public void AddPrimitive(Material material, RenderPrimitive primitive, RenderPrimitiveGroup group, ref Matrix xnaMatrix, ShapeFlags flags, object itemData, CabRain.DrawState rain = null, int shadowOwner = 0)
+        public void AddPrimitive(Material material, RenderPrimitive primitive, RenderPrimitiveGroup group, ref Matrix xnaMatrix, ShapeFlags flags, object itemData, CabRain.DrawState rain = null, int shadowOwner = 0, int riverCaster = 0)
         {
             var getBlending = material.GetBlending();
             var blending = getBlending && material is SceneryMaterial ? PrimitiveBlendedScenery : getBlending ? PrimitiveBlended : PrimitiveNotBlended;
@@ -826,7 +862,7 @@ namespace Orts.Viewer3D
                     items = new RenderItemCollection();
                     sequence.Add(sortingMaterial, items);
                 }
-                items.Add(new RenderItem(material, primitive, ref xnaMatrix, flags, itemData) { RainDraw = rain, ShadowOwner = shadowOwner });
+                items.Add(new RenderItem(material, primitive, ref xnaMatrix, flags, itemData) { RainDraw = rain, ShadowOwner = shadowOwner, RiverCaster = blended ? 0 : riverCaster });
             }
             if (((flags & ShapeFlags.AutoZBias) != 0) && (primitive.ZBias == 0))
                 primitive.ZBias = 1;
@@ -904,6 +940,8 @@ namespace Orts.Viewer3D
         [CallOnThread("Render")]
         public void Draw(GraphicsDevice graphicsDevice)
         {
+            var gpu = Game.RenderProcess.GpuProfile;
+            gpu?.Begin(ClockTime, Game.Settings.DynamicShadows);
             PerformanceTimes = default;
             PassMetrics = default;
             if (RenderSurface.Width != graphicsDevice.PresentationParameters.BackBufferWidth || RenderSurface.Height != graphicsDevice.PresentationParameters.BackBufferHeight)
@@ -924,12 +962,15 @@ namespace Orts.Viewer3D
             {
                 var started = Stopwatch.GetTimestamp();
                 var before = graphicsDevice.Metrics;
+                gpu?.Mark(GpuPassRecorder.Pass.Shadow);
                 DrawShadows(graphicsDevice, logging);
+                gpu?.Mark(GpuPassRecorder.Pass.Shadow, true);
                 PerformanceTimes.Shadows = Stopwatch.GetTimestamp() - started;
                 PassMetrics.Shadows = FpsDrawMetrics.Between(before, graphicsDevice.Metrics);
             }
 
             DrawSimple(graphicsDevice, logging);
+            gpu?.End();
             if (Camera != null && Program.Viewer?.RouteLightPreview is RouteLightPreview preview)
                 preview.Draw(this, graphicsDevice, graphicsDevice.Viewport,
                     XNACameraView, XNACameraProjection, XNACameraLocation, shadowCameraTile);
@@ -1183,6 +1224,9 @@ namespace Orts.Viewer3D
             var captureProjection = groundOnly ? platformReflectionProjection : XNACameraProjection;
             var reflectedProjection = CreateObliqueProjection(captureProjection, new Vector4(clipNormal, -Vector3.Dot(clipNormal, clipPoint)));
             var skyProjection = Camera.XNASkyProjection;
+            bool cullRiver = !groundOnly && RiverCasterCulling.Enabled;
+            if (cullRiver)
+                RiverCasters.Classify(reflectedView * reflectedProjection, RiverCasters.Count);
             if (groundOnly)
             {
                 skyProjection.M11 = captureProjection.M11;
@@ -1227,6 +1271,18 @@ namespace Orts.Viewer3D
                         if (reflectionItems.Count == 0) continue;
                         items = reflectionItems;
                     }
+                    else if (cullRiver && RiverCasters.Rejected > 0 && pair.Key is SceneryMaterial)
+                    {
+                        long start = RiverCasterCulling.Profile ? Stopwatch.GetTimestamp() : 0;
+                        reflectionItems.Clear();
+                        foreach (var item in pair.Value)
+                            if (!RiverCasters.IsRejected(item.RiverCaster))
+                                reflectionItems.Add(item);
+                        if (RiverCasterCulling.Profile)
+                            RiverCasters.FilterTicks += Stopwatch.GetTimestamp() - start;
+                        if (reflectionItems.Count == 0) continue;
+                        items = reflectionItems;
+                    }
                     pair.Key.SetState(graphicsDevice, null);
                     graphicsDevice.RasterizerState = pair.Key is ForestMaterial || pair.Key is TerrainSharedDistantMountain
                         ? RasterizerState.CullNone : RasterizerState.CullClockwise;
@@ -1257,6 +1313,7 @@ namespace Orts.Viewer3D
                 graphicsDevice.RasterizerState = previousRasterizer;
                 graphicsDevice.Indices = previousIndices;
             }
+            if (!groundOnly) FpsInvestigation.RiverUpdates++;
             capture.Time = now;
             capture.Height = surfaceHeight;
             capture.Tile = shadowCameraTile;
@@ -1280,7 +1337,11 @@ namespace Orts.Viewer3D
                 {
                     var started = Stopwatch.GetTimestamp();
                     var before = graphicsDevice.Metrics;
+                    Game.RenderProcess.GpuProfile?.Mark(GpuPassRecorder.Pass.River);
+                    FpsInvestigation.Section = 1;
                     UpdateWaterReflection(graphicsDevice, waterHeight, river, groundOnly: false);
+                    Game.RenderProcess.GpuProfile?.Mark(GpuPassRecorder.Pass.River, true);
+                    FpsInvestigation.Section = 0;
                     PerformanceTimes.River = Stopwatch.GetTimestamp() - started;
                     PassMetrics.River = FpsDrawMetrics.Between(before, graphicsDevice.Metrics);
                 }
@@ -1293,7 +1354,11 @@ namespace Orts.Viewer3D
                     float height = float.IsFinite(platformReflectionDistanceSquared) ? platformReflectionHeight : trackReflectionHeight;
                     var started = Stopwatch.GetTimestamp();
                     var before = graphicsDevice.Metrics;
+                    Game.RenderProcess.GpuProfile?.Mark(GpuPassRecorder.Pass.Puddle);
+                    FpsInvestigation.Section = 2;
                     UpdateWaterReflection(graphicsDevice, height, wetScene, groundOnly: true);
+                    Game.RenderProcess.GpuProfile?.Mark(GpuPassRecorder.Pass.Puddle, true);
+                    FpsInvestigation.Section = 0;
                     PerformanceTimes.Puddles = Stopwatch.GetTimestamp() - started;
                     PassMetrics.Puddles = FpsDrawMetrics.Between(before, graphicsDevice.Metrics);
                     SceneryShader.SetWetReflection(wetScene.Target, wetScene.ReflectedViewProjection, wetScene.Height);
@@ -1314,6 +1379,7 @@ namespace Orts.Viewer3D
             if (usePostProcessing)
                 graphicsDevice.SetRenderTarget(RenderSurface);
 
+            Game.RenderProcess.GpuProfile?.Mark(GpuPassRecorder.Pass.Scene);
             var sceneStarted = Stopwatch.GetTimestamp();
             var sceneMetrics = graphicsDevice.Metrics;
             if (Game.Settings.DistantMountains)
@@ -1337,6 +1403,7 @@ namespace Orts.Viewer3D
             }
 
             PerformanceTimes.Scene = Stopwatch.GetTimestamp() - sceneStarted;
+            Game.RenderProcess.GpuProfile?.Mark(GpuPassRecorder.Pass.Scene, true);
             PassMetrics.Scene = FpsDrawMetrics.Between(sceneMetrics, graphicsDevice.Metrics);
             if (usePostProcessing)
             {
@@ -1347,7 +1414,9 @@ namespace Orts.Viewer3D
 
                 if (PostProcessor.IsReady)
                 {
+                    Game.RenderProcess.GpuProfile?.Mark(GpuPassRecorder.Pass.OtherPost);
                     PostProcessor.Draw(RenderSurface, Appearance.Grade);
+                    Game.RenderProcess.GpuProfile?.Mark(GpuPassRecorder.Pass.OtherPost, true);
                 }
                 else
                 {
@@ -1377,7 +1446,7 @@ namespace Orts.Viewer3D
         void CaptureCabRainScene(GraphicsDevice graphicsDevice)
         {
             var rain = ActiveCabRain;
-            if (rain == null || !rain.HasVisibleWater
+            if (FpsInvestigation.Off("cab") || rain == null || !rain.HasVisibleWater
                 || SceneryShader?.Parameters["CabRainSceneAvailable"] == null)
                 return;
 
@@ -1433,13 +1502,14 @@ namespace Orts.Viewer3D
 
         void DrawSequences(GraphicsDevice graphicsDevice, bool logging, bool usePostProcessing)
         {
-            if (Game.Settings.DynamicShadows && (RenderProcess.ShadowMapCount > 0) && SceneryShader != null)
+            if (Game.Settings.DynamicShadows && (RenderProcess.ShadowMapCount > 0) && SceneryShader != null &&
+                !FpsInvestigation.Off("shadow-sampling"))
                 SceneryShader.SetShadowMap(sampledShadowProjections, ShadowMap, RenderProcess.ShadowMapLimit,
                     Game.RenderProcess.UseShadowOwners);
 
             SceneryShader?.Parameters["CabRainSceneAvailable"]?.SetValue(0f);
             float reflectionStrength = Game.Settings.GetWetReflectionStrength();
-            bool screenReflections = RenderSurfaceMaterial != null && graphicsDevice.GraphicsProfile == GraphicsProfile.HiDef &&
+            bool screenReflections = !FpsInvestigation.Off("ssr") && RenderSurfaceMaterial != null && graphicsDevice.GraphicsProfile == GraphicsProfile.HiDef &&
                 RainStrength > 0.01f && reflectionStrength > 0 && SceneryShader?.SupportsSceneReflectionGeometry == true;
 
             for (var i = 0; i < (int)RenderPrimitiveSequence.Sentinel; i++)
@@ -1449,10 +1519,15 @@ namespace Orts.Viewer3D
                 if (i == (int)RenderPrimitiveSequence.WorldOpaque && Lightning.Brightness > 0f)
                     materials.GetLightningRenderer(graphicsDevice).Draw(Lightning,
                         XNACameraView, XNACameraProjection);
-                if (i == (int)RenderPrimitiveSequence.InteriorOpaque)
-                    CaptureCabRainScene(graphicsDevice);
-                if (i == (int)RenderPrimitiveSequence.Lights && HasFogLightScattering)
+                if (i == (int)RenderPrimitiveSequence.InteriorOpaque && ActiveCabRain?.HasVisibleWater == true)
                 {
+                    Game.RenderProcess.GpuProfile?.Mark(GpuPassRecorder.Pass.CabCopy);
+                    CaptureCabRainScene(graphicsDevice);
+                    Game.RenderProcess.GpuProfile?.Mark(GpuPassRecorder.Pass.CabCopy, true);
+                }
+                if (i == (int)RenderPrimitiveSequence.Lights && HasFogLightScattering && !FpsInvestigation.Off("fog"))
+                {
+                    Game.RenderProcess.GpuProfile?.Mark(GpuPassRecorder.Pass.Fog);
                     var started = Stopwatch.GetTimestamp();
                     if (fogLights.Count > 0)
                         fogLightRenderer.Draw(fogLights, FogMedium, XNACameraView, XNACameraProjection,
@@ -1461,6 +1536,7 @@ namespace Orts.Viewer3D
                         fogLightRenderer.Draw(routeFogLights, FogMedium, XNACameraView, XNACameraProjection,
                             XNACameraLocation, Camera.NearPlane, batchRouteGlows: true);
                     PerformanceTimes.FogLights = Stopwatch.GetTimestamp() - started;
+                    Game.RenderProcess.GpuProfile?.Mark(GpuPassRecorder.Pass.Fog, true);
                 }
                 var reflectionStarted = Stopwatch.GetTimestamp();
                 bool reflectionPass = screenReflections && i == (int)RenderPrimitiveSequence.WorldOpaque &&
@@ -1475,7 +1551,9 @@ namespace Orts.Viewer3D
                 {
                     reflectionStarted = Stopwatch.GetTimestamp();
                     SceneryShader.SetSceneReflectionGeometry(false);
+                    Game.RenderProcess.GpuProfile?.Mark(GpuPassRecorder.Pass.Ssr);
                     PostProcessor.DrawSceneReflections(RenderSurface, XNACameraProjection, reflectionStrength, materials.RouteAppearance);
+                    Game.RenderProcess.GpuProfile?.Mark(GpuPassRecorder.Pass.Ssr, true);
                     PerformanceTimes.ScreenReflection += Stopwatch.GetTimestamp() - reflectionStarted;
                 }
             }

@@ -1,3 +1,4 @@
+using Orts.Viewer3D.Processes;
 using System;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -25,7 +26,7 @@ namespace Orts.Viewer3D
             new Pulse(1.003f, 0.217f, 0.033f, 0.60f, White),
         };
 
-        readonly Random random = new Random();
+        readonly Random random = FpsInvestigation.Active ? new Random(1729) : new Random();
         readonly Pulse[] pulses = new Pulse[ReferenceBurst.Length];
         int pulseCount;
         double nextStrike = double.NaN;
@@ -73,6 +74,24 @@ namespace Orts.Viewer3D
         }
 
         float Range(float min, float max) => MathHelper.Lerp(min, max, (float)random.NextDouble());
+
+        internal static Flash BenchmarkFlash(double age, Camera camera)
+        {
+            if (age < 0 || age > 1.22 || camera == null) return default;
+            float brightness = 0;
+            Vector3 tint = default;
+            foreach (var pulse in ReferenceBurst)
+            {
+                float value = pulse.BrightnessAt((float)age);
+                if (value <= brightness) continue;
+                brightness = value;
+                tint = pulse.Tint;
+            }
+            if (brightness <= 0) return default;
+            var forward = Matrix.Invert(camera.XnaView).Forward;
+            var center = camera.XnaLocation(camera.CameraWorldLocation);
+            return new Flash(brightness, center + forward * 360f + Vector3.Up * 65f, 290f, tint);
+        }
 
         internal Flash Update(double time, float rain, Camera camera)
         {

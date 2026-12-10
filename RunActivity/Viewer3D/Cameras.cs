@@ -657,6 +657,15 @@ namespace Orts.Viewer3D
 
     public class FreeRoamCamera : RotatingCamera
     {
+        internal void InvestigationPose(WorldLocation position, float pitch, float yaw)
+        {
+            SetLocation(position);
+            RotationXRadians = pitch;
+            RotationYRadians = yaw;
+            RotationXTargetRadians = RotationYTargetRadians = null;
+            Activate();
+        }
+
         const float maxCameraHeight = 1000f;
         const float ZoomFactor = 2f;
         bool startedInTunnel;

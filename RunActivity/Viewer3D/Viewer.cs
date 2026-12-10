@@ -815,6 +815,7 @@ namespace Orts.Viewer3D
                 World.Update(elapsedTime);
                 if (frame.IsScreenChanged) Camera.ScreenChanged();
                 Camera.Update(elapsedTime);
+                World.PrepareSky(frame, elapsedTime);
                 frame.PrepareFrame(this);
                 Camera.PrepareFrame(frame, elapsedTime);
                 frame.PrepareFrame(elapsedTime);
@@ -951,6 +952,7 @@ namespace Orts.Viewer3D
             Simulator.ActiveMovingTable = FindActiveMovingTable();
 
             var preparationStarted = Stopwatch.GetTimestamp();
+            World.PrepareSky(frame, elapsedTime);
             frame.PrepareFrame(this);
             Camera.PrepareFrame(frame, elapsedTime);
             frame.PrepareFrame(elapsedTime);

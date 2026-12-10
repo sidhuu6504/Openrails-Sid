@@ -1,3 +1,4 @@
+using Orts.Viewer3D.Processes;
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
 // This file is part of Open Rails.
@@ -204,7 +205,7 @@ namespace Orts.Viewer3D
 
         private void EnsureGLBTrackLoaded()
         {
-            if (!GlobalGLBLoadAttempted)
+            if (!GlobalGLBLoadAttempted && !FpsInvestigation.Off("tracks"))
             {
                 GlobalGLBLoadAttempted = true;
                 string globalGlbPath = TrackGLBLoader.GetGlobalTrackPath("ITS-Track-BG.glb");
@@ -1896,6 +1897,7 @@ namespace Orts.Viewer3D
     public class ShapePrimitive : RenderPrimitive, IDisposable
     {
         internal float PlatformFloorHeight = float.NaN;
+        internal Microsoft.Xna.Framework.BoundingBox? LocalRiverBounds;
         public Material Material { get; protected set; }
         public int[] Hierarchy { get; protected set; } // the hierarchy from the sub_object
         public int HierarchyIndex { get; protected set; } // index into the hiearchy array which provides pose for this primitive
@@ -2767,6 +2769,32 @@ namespace Orts.Viewer3D
                             indexData.Add((ushort)index);
 
                     ShapePrimitives[primitiveIndex] = new ShapePrimitive(material, vertexBufferSet, indexData, sharedShape.Viewer.GraphicsDevice, hierarchy, vertexState.imatrix);
+                    if (RiverCasterCulling.Enabled && material is SceneryMaterial)
+                    {
+                        var min = new Vector3(float.PositiveInfinity);
+                        var max = new Vector3(float.NegativeInfinity);
+                        bool reliable = true;
+                        foreach (var index in indexData)
+                        {
+                            var points = sFile.shape.points;
+                            if (index >= sub_object.vertices.Count || (uint)sub_object.vertices[index].ipoint >= points.Count)
+                            {
+                                reliable = false;
+                                break;
+                            }
+                            var point = points[sub_object.vertices[index].ipoint];
+                            var p = new Vector3(point.X, point.Y, -point.Z);
+                            if (!float.IsFinite(p.X) || !float.IsFinite(p.Y) || !float.IsFinite(p.Z))
+                            {
+                                reliable = false;
+                                break;
+                            }
+                            min = Vector3.Min(min, p);
+                            max = Vector3.Max(max, p);
+                        }
+                        if (reliable)
+                            ShapePrimitives[primitiveIndex].LocalRiverBounds = new Microsoft.Xna.Framework.BoundingBox(min, max);
+                    }
                     if (StaticShape.IsPlatformSurfacePath(sharedShape.FilePath))
                     {
                         var vertices = sub_object.vertices;
@@ -3019,6 +3047,7 @@ namespace Orts.Viewer3D
                 ? new CabRain.DrawState(frame.ActiveCabRain, xnaDTileTranslation) : null;
             var isTrain = (flags & ShapeFlags.Train) != 0;
             var interior = (flags & ShapeFlags.Interior) != 0;
+            int riverCaster = 0;
             var equipmentNodes = isTrain && !interior ? roofEquipmentNodes : null;
             var shadowOwner = isTrain && frame.TrainShadowOwner != 0
                 ? frame.TrainShadowOwner : RenderFrame.ShadowOwnerFor(location);
@@ -3076,7 +3105,7 @@ namespace Orts.Viewer3D
                         if (StoredResultMatrixes.ContainsKey(shapePrimitive.HierarchyIndex))
                             StoredResultMatrixes[shapePrimitive.HierarchyIndex] = xnaMatrix;
 
-                        frame.AddAutoPrimitive(mstsLocation, distanceDetail.ViewSphereRadius, distanceDetail.ViewingDistance * lodBias, shapePrimitive.Material, shapePrimitive, interior ? RenderPrimitiveGroup.Interior : RenderPrimitiveGroup.World, ref xnaMatrix, primitiveFlags, lamps, rain, shadowOwner);
+                        frame.AddAutoPrimitive(mstsLocation, distanceDetail.ViewSphereRadius, distanceDetail.ViewingDistance * lodBias, shapePrimitive.Material, shapePrimitive, interior ? RenderPrimitiveGroup.Interior : RenderPrimitiveGroup.World, ref xnaMatrix, primitiveFlags, lamps, rain, shadowOwner, ref riverCaster);
                     }
                 }
             }

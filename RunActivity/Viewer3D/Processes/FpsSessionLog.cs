@@ -44,8 +44,8 @@ namespace Orts.Viewer3D.Processes
     internal static class FpsPassTest
     {
         static readonly string Mode = Environment.GetEnvironmentVariable("ORTS_FPS_PASS_TEST");
-        internal static readonly bool RiverEnabled = !string.Equals(Mode, "no-river", StringComparison.OrdinalIgnoreCase);
-        internal static readonly bool PuddlesEnabled = !string.Equals(Mode, "no-puddle", StringComparison.OrdinalIgnoreCase);
+        internal static readonly bool RiverEnabled = !FpsInvestigation.Off("river") && !string.Equals(Mode, "no-river", StringComparison.OrdinalIgnoreCase);
+        internal static readonly bool PuddlesEnabled = !FpsInvestigation.Off("planar") && !string.Equals(Mode, "no-puddle", StringComparison.OrdinalIgnoreCase);
     }
 
     internal sealed class FpsSessionLog : IDisposable

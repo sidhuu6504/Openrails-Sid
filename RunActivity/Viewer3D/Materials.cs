@@ -1,3 +1,4 @@
+using Orts.Viewer3D.Processes;
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
 // This file is part of Open Rails.
@@ -545,6 +546,8 @@ namespace Orts.Viewer3D
         }
 
         internal Vector3 sunDirection;
+        internal Vector3 SceneLunarDirection { get; private set; }
+        internal double SceneClockTime { get; private set; }
         bool lastLightState;
         double fadeStartTimer;
         float fadeDuration = -1;
@@ -608,7 +611,8 @@ namespace Orts.Viewer3D
                 projectedColors[i] = light.Color;
             }
             // Always upload the count, including zero, to clear lights after switching trains.
-            SceneryShader.SetProjectedLights(count, projectedPositions, projectedDirections, projectedColors);
+            FpsInvestigation.ProjectedLights = count;
+            SceneryShader.SetProjectedLights(FpsInvestigation.Off("cast") ? 0 : count, projectedPositions, projectedDirections, projectedColors);
         }
 
         readonly Vector4[] signalCastPositions = new Vector4[SignalShape.MaxSignalCastLights];
@@ -636,21 +640,28 @@ namespace Orts.Viewer3D
                 color.W *= SignalShape.SignalCastIntensity;
                 signalCastColors[i] = color;
             }
-            SceneryShader.SetSignalCastLights(count, signalCastPositions, signalCastDirections, signalCastColors);
+            FpsInvestigation.SignalLights = count;
+            SceneryShader.SetSignalCastLights(FpsInvestigation.Off("cast") ? 0 : count, signalCastPositions, signalCastDirections, signalCastColors);
         }
 
         internal void UpdateShaders(RenderFrame frame)
         {
-            bool mstsEnvironment = Viewer.Settings.UseMSTSEnv;
-            sunDirection = mstsEnvironment ? Viewer.World.MSTSSky.mstsskysolarDirection : Viewer.World.Sky.SolarDirection;
+            sunDirection = frame.SolarDirection;
+            SceneLunarDirection = frame.LunarDirection;
+            SceneClockTime = frame.ClockTime;
 
             SceneryShader.SetLightVector_ZFar(sunDirection, Viewer.Settings.ViewingDistance);
             var night = frame.Appearance;
             SceneMoonlight = night.Moonlight;
-            float moonHeight = mstsEnvironment ? Viewer.World.MSTSSky.mstsskylunarDirection.Y : Viewer.World.Sky.LunarDirection.Y;
-            float moonVisibility = MathHelper.SmoothStep(0f, 1f, Math.Clamp(moonHeight / 0.3f, 0f, 1f))
-                * (1f - frame.OvercastFactor) * (1f - frame.RainStrength);
-            SceneryShader.SetNightAmbient(night.Darkness, 0.08f * (night.Moonlight - 1f) * moonVisibility);
+            float moonHeight = SceneLunarDirection.Y;
+            float moonAmbient = 0f;
+            if (night.Moonlight != 1f && float.IsFinite(moonHeight) && moonHeight > 0f)
+            {
+                float moonVisibility = MathHelper.SmoothStep(0f, 1f, Math.Clamp(moonHeight / 0.3f, 0f, 1f))
+                    * (1f - frame.OvercastFactor) * (1f - frame.RainStrength);
+                moonAmbient = 0.08f * (night.Moonlight - 1f) * moonVisibility;
+            }
+            SceneryShader.SetNightAmbient(night.Darkness, moonAmbient);
             float visibility = frame.FogVisibilityM;
             SceneryShader.SetHeadlightFog(frame.FogMedium.Y, frame.CabHeadlightView);
             SceneryShader.SetWetWeather(new Vector4(frame.RainStrength, (float)(Viewer.RealTime % 3600.0),
@@ -1139,7 +1150,7 @@ namespace Orts.Viewer3D
                         ? WetSurfaceKind(item.Flags) : 0f);
                     shader.SetShadowReceiver(item.ShadowOwner, (item.Flags & ShapeFlags.Train) != 0 && CastsShadow);
                     shader.Parameters["CabRainPaneCount"]?.SetValue(0);
-                    if (item.RainDraw is CabRain.DrawState rain && GetBlending() && !graphicsDevice.DepthStencilState.DepthBufferWriteEnable)
+                    if (!FpsInvestigation.Off("cab") && item.RainDraw is CabRain.DrawState rain && GetBlending() && !graphicsDevice.DepthStencilState.DepthBufferWriteEnable)
                         rain.Rain.Bind(shader, graphicsDevice, TexturePath, rain.CabWorld,
                             (item.RenderPrimitive as ShapePrimitive)?.HierarchyIndex ?? -1, item.XNAMatrix,
                             Viewer.MaterialManager.GetCabDropAtlas(graphicsDevice));
@@ -1148,7 +1159,9 @@ namespace Orts.Viewer3D
                     // SamplerStates can only be set after the ShaderPasses.Current.Apply().
                     graphicsDevice.SamplerStates[0] = GetShadowTextureAddressMode();
 
+                    var profileBefore = FpsInvestigation.BeginDraw(graphicsDevice);
                     item.RenderPrimitive.Draw(graphicsDevice);
+                    FpsInvestigation.EndDraw(graphicsDevice, profileBefore, item, FpsInvestigation.Section);
                     if (item.ItemData is CabLightDraw lamps)
                     {
                         float cutoff = GetBlending() ? 250f / 255 : (Options & SceneryMaterialOptions.AlphaTest) != 0 ? 200f / 255 : -1;
@@ -1347,7 +1360,9 @@ namespace Orts.Viewer3D
                     pass.Apply();
                     // SamplerStates can only be set after the ShaderPasses.Current.Apply().
                     graphicsDevice.SamplerStates[0] = item.Material.GetShadowTextureAddressMode();
+                    var profileBefore = FpsInvestigation.BeginDraw(graphicsDevice);
                     item.RenderPrimitive.Draw(graphicsDevice);
+                    FpsInvestigation.EndDraw(graphicsDevice, profileBefore, item, 3);
                 }
             }
         }

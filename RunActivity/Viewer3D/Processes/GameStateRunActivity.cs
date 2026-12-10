@@ -1132,6 +1132,8 @@ namespace Orts.Viewer3D.Processes
                     if (LoadingScreen == null)
                         LoadingScreen = new LoadingScreenPrimitive(Game);
                     Simulator.SetActivity(args[0]);
+                    if (FpsInvestigation.Scene == "Palakkad")
+                        Simulator.WeatherType = Orts.Formats.Msts.WeatherType.Rain;
                     break;
 
                 case "explorer":
