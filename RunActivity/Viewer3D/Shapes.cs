@@ -1,3 +1,4 @@
+using Orts.Viewer3D.Processes;
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
 // This file is part of Open Rails.
@@ -204,7 +205,7 @@ namespace Orts.Viewer3D
 
         private void EnsureGLBTrackLoaded()
         {
-            if (!GlobalGLBLoadAttempted)
+            if (!GlobalGLBLoadAttempted && !FpsInvestigation.Off("tracks"))
             {
                 GlobalGLBLoadAttempted = true;
                 string globalGlbPath = TrackGLBLoader.GetGlobalTrackPath("ITS-Track-BG.glb");

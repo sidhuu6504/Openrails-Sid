@@ -112,8 +112,6 @@ namespace Orts.Viewer3D.Common
         /// <returns>A normalize 3D vector indicating the moon's position from the viewer's location.</returns>
         public static Vector3 LunarAngle(double latitude, double longitude, float clockTime, SkyViewer.SkyDate date)
         {
-            Vector3 moonDirection;
-
             // Julian day.
             var jEday = (367f * date.Year) - (7 * (date.Year + ((date.Month + 9) / 12)) / 4) + (275 * date.Month / 9) + date.Day - 730531.5 + clockTime;
 
@@ -188,23 +186,16 @@ namespace Orts.Viewer3D.Common
             // Hour angle, radians
             var lunarHourAngle = MathHelper.ToRadians((float)hA);
 
-            // Lunar Altitude, radians from its Sine
-            var lunarAltSin = (Math.Sin(latitude) * Math.Sin(declination)) + (Math.Cos(latitude) * Math.Cos(lunarHourAngle));
-            var lunarAltitude = Math.Asin(lunarAltSin);
-
-            // Lunar Azimuth, radians from its Cosine
-            var lunarAltCos = Math.Cos(lunarAltitude);
-            var hourAngleSin = Math.Sin(lunarHourAngle);
-            var lunarAzCos = (Math.Sin(declination) - (lunarAltSin * Math.Sin(latitude))) / (lunarAltCos * Math.Cos(latitude));
-            lunarAzCos = lunarAzCos < -1 ? -1 : lunarAzCos;
-            lunarAzCos = lunarAzCos > 1 ? 1 : lunarAzCos;
-            var lunarAzimuth = hourAngleSin < 0 ? Math.Acos(lunarAzCos) : MathHelper.TwoPi - Math.Acos(lunarAzCos);
-
-            moonDirection.X = (float)Math.Sin(lunarAzimuth);
-            moonDirection.Y = (float)lunarAltSin;
-            moonDirection.Z = (float)Math.Cos(lunarAzimuth);
-            moonDirection.Normalize();
-            return moonDirection;
+            // Rotate into local east, up and north directly. Azimuth is undefined when the moon is overhead.
+            var sinLatitude = Math.Sin(latitude);
+            var cosLatitude = Math.Cos(latitude);
+            var sinDeclination = Math.Sin(declination);
+            var cosDeclination = Math.Cos(declination);
+            var horizontal = cosDeclination * Math.Cos(lunarHourAngle);
+            return new Vector3(
+                (float)(-cosDeclination * Math.Sin(lunarHourAngle)),
+                (float)(sinLatitude * sinDeclination + cosLatitude * horizontal),
+                (float)(cosLatitude * sinDeclination - sinLatitude * horizontal));
         }
 
         /// <summary>

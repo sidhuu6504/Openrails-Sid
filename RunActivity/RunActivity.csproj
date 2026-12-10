@@ -691,6 +691,6 @@
     </EmbeddedResource>
   </ItemGroup>
   <Target Name="PostBuild" AfterTargets="PostBuildEvent">
-    <Exec Command="PostBuildActions.bat" />
+    <Exec Command="PostBuildActions.bat" Condition="'$(InvestigationBuild)' != 'true'" />
   </Target>
 </Project>
