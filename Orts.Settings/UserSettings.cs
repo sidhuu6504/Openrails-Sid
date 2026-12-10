@@ -163,6 +163,8 @@ namespace ORTS.Settings
         [Default(true)]
         public bool RiverSceneReflections { get; set; }
         [Default(true)]
+        public bool OptimizeDistantEffects { get; set; }
+        [Default(true)]
         public bool DynamicShadows { get; set; }
         [Default(false)]
         public bool ShadowAllShapes { get; set; }

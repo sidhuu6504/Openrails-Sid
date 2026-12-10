@@ -56,6 +56,7 @@ namespace Menu
         readonly NumericUpDown forestDensity = new NumericUpDown();
         readonly CheckBox staggerFarShadows = new CheckBox();
         readonly CheckBox riverSceneReflections = new CheckBox();
+        readonly CheckBox optimizeDistantEffects = new CheckBox();
 
         void InitializePerformanceOptions()
         {
@@ -63,7 +64,7 @@ namespace Menu
             var layout = new TableLayoutPanel
             {
                 Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(12),
-                ColumnCount = 2, RowCount = 3,
+                ColumnCount = 2, RowCount = 4,
             };
             var forestLabel = new Label
             {
@@ -89,6 +90,12 @@ namespace Menu
             riverSceneReflections.Checked = Settings.RiverSceneReflections;
             layout.Controls.Add(riverSceneReflections, 0, 2);
             layout.SetColumnSpan(riverSceneReflections, 2);
+
+            optimizeDistantEffects.AutoSize = true;
+            optimizeDistantEffects.Text = catalog.GetString("Reduce distant shadow and reflection detail");
+            optimizeDistantEffects.Checked = Settings.OptimizeDistantEffects;
+            layout.Controls.Add(optimizeDistantEffects, 0, 3);
+            layout.SetColumnSpan(optimizeDistantEffects, 2);
 
             tabPagePerformance.Controls.Add(layout);
         }
@@ -543,6 +550,7 @@ namespace Menu
             Settings.ForestDensityPercent = (int)forestDensity.Value;
             Settings.StaggerFarShadows = staggerFarShadows.Checked;
             Settings.RiverSceneReflections = riverSceneReflections.Checked;
+            Settings.OptimizeDistantEffects = optimizeDistantEffects.Checked;
 
             // Simulation tab
             Settings.SimpleControlPhysics = checkSimpleControlsPhysics.Checked;
