@@ -345,6 +345,9 @@ namespace Orts.Viewer3D
                 bool independentEndLight = cone.Light.Conditions.Any(c =>
                     c.WhiteMarker != LightSwitchCondition.Ignore || c.RedMarker != LightSwitchCondition.Ignore ||
                     c.FlasherLight != LightSwitchCondition.Ignore);
+                bool headlight = !cone.IsPantographSpark && !isMarkerLight && !independentEndLight &&
+                    !cone.Light.Conditions.Any(c => c.TorchSignal != LightSwitchCondition.Ignore ||
+                        c.DepartureSignal != LightSwitchCondition.Ignore);
                 bool physicallyCoupledFront = Car.Train != null && Car.Train.Cars.Count > 1 &&
                     (Car.Flipped ? Car.Train.LastCar : Car.Train.FirstCar) != Car;
                 bool physicallyCoupledRear = Car.Train != null && Car.Train.Cars.Count > 1 &&
@@ -362,20 +365,23 @@ namespace Orts.Viewer3D
                 float maxAllowedDistance = range;
                 if (!isMarkerLight)
                 {
-                    if (TrainHeadlight == 1) maxAllowedDistance = 80f;
-                    else if (TrainHeadlight == 2) maxAllowedDistance = 150f;
+                    if (TrainHeadlight == 1) maxAllowedDistance = headlight ? 100f : 80f;
+                    else if (TrainHeadlight == 2) maxAllowedDistance = headlight ? 200f : 150f;
                     if (Car.Train != null && Car.Train.TrainType == Train.TRAINTYPE.AI && Math.Abs(Car.SpeedMpS) < 0.1f)
                         maxAllowedDistance = 35f;
                 }
                 else if (pointingIntoCoupledCar)
                     maxAllowedDistance = 2f;
+                // Increase the authored headlight reach, retaining the distance caps.
+                if (headlight && TrainHeadlight > 0)
+                    range *= TrainHeadlight == 1 ? 1.25f : (200f / 150f);
                 range = Math.Min(range, maxAllowedDistance);
                 // Apply reference alpha normalization BEFORE fade, as in the working file.
                 color = Vector4.Lerp(cone.Color1, cone.Color2, cone.Fade.Y);
                 if (!isMarkerLight) color.W = Math.Min(color.W, 0.45f);
                 else if (!pointingIntoCoupledCar) color.W *= 0.10f;
                 // Boost only explicitly switched red/white markers shining into a coupled vehicle.
-                // Keep headlight, flasher and uncoupled-end intensity unchanged.
+                // Keep flasher and uncoupled-end marker intensity unchanged.
                 bool redMarker = cone.Light.Conditions.Any(c => c.RedMarker == LightSwitchCondition.On);
                 bool whiteMarker = cone.Light.Conditions.Any(c => c.WhiteMarker == LightSwitchCondition.On);
                 if (isMarkerLight && pointingIntoCoupledCar)
@@ -384,6 +390,8 @@ namespace Orts.Viewer3D
                     else if (whiteMarker) color.W *= 2.5f;
                 }
                 color.W *= (cone.FadeIn || cone.FadeOut) ? MathHelper.Clamp(cone.Fade.X, 0f, 1f) : 1f;
+                if (headlight)
+                    color.W *= 1.35f;
                 projectedLights.Add(new ProjectedLight
                 {
                     Position = position,
