@@ -982,7 +982,7 @@ namespace Orts.Viewer3D
                 };
                 // Nearby train and wire shadows update every frame. Reuse the more
                 // distant maps briefly, paired with the exact matrices used to draw them.
-                if (!Game.RenderProcess.UseShadowOwners || scheduled || snapshot.Frame == 0 ||
+                if (!Game.Settings.StaggerFarShadows || !Game.RenderProcess.UseShadowOwners || scheduled || snapshot.Frame == 0 ||
                     snapshot.Tile != shadowCameraTile || snapshot.Limit != limit ||
                     Vector3.DistanceSquared(snapshot.Camera, XNACameraLocation) > movementLimit * movementLimit ||
                     Vector3.Dot(snapshot.Direction, direction) < 0.9986f ||
@@ -1291,7 +1291,8 @@ namespace Orts.Viewer3D
                 SceneryShader.SetWetReflection(null, Matrix.Identity, 0f);
                 SceneryShader.SetWetEffects(Game.Settings.PlatformPuddles, Game.Settings.GetWetReflectionStrength());
                 SceneryShader.SetRouteWetSurfaces(materials.RouteAppearance);
-                bool riverVisible = FpsPassTest.RiverEnabled && Camera != null && float.IsFinite(waterDistanceSquared) && CameraLocation.Y >= waterHeight;
+                bool riverVisible = Game.Settings.RiverSceneReflections && FpsPassTest.RiverEnabled &&
+                    Camera != null && float.IsFinite(waterDistanceSquared) && CameraLocation.Y >= waterHeight;
                 var river = materials.RiverReflection;
                 if (riverVisible)
                 {
