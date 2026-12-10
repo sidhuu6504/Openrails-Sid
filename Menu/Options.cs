@@ -59,7 +59,7 @@ namespace Menu
 
         void InitializePerformanceOptions()
         {
-            var tab = new TabPage(catalog.GetString("Performance")) { UseVisualStyleBackColor = true };
+            tabPagePerformance.Text = catalog.GetString("Performance");
             var layout = new TableLayoutPanel
             {
                 Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(12),
@@ -90,8 +90,7 @@ namespace Menu
             layout.Controls.Add(riverSceneReflections, 0, 2);
             layout.SetColumnSpan(riverSceneReflections, 2);
 
-            tab.Controls.Add(layout);
-            tabOptions.TabPages.Insert(tabOptions.TabPages.IndexOf(tabPageVideo) + 1, tab);
+            tabPagePerformance.Controls.Add(layout);
         }
 
         void InitializeSceneEffects()

@@ -73,6 +73,7 @@ namespace Menu
             this.numericSoundDetailLevel = new System.Windows.Forms.NumericUpDown();
             this.tabPageVideo = new System.Windows.Forms.TabPage();
             this.tabPageSceneEffects = new System.Windows.Forms.TabPage();
+            this.tabPagePerformance = new System.Windows.Forms.TabPage { Name = nameof(tabPagePerformance), UseVisualStyleBackColor = true };
             this.pbViewingFOV = new System.Windows.Forms.PictureBox();
             this.labelDefaultDetail = new System.Windows.Forms.Label();
             this.pbLODBias = new System.Windows.Forms.PictureBox();
@@ -416,6 +417,7 @@ namespace Menu
             this.tabOptions.Controls.Add(this.tabPageGeneral);
             this.tabOptions.Controls.Add(this.tabPageAudio);
             this.tabOptions.Controls.Add(this.tabPageVideo);
+            this.tabOptions.Controls.Add(this.tabPagePerformance);
             this.tabOptions.Controls.Add(this.tabPageSceneEffects);
             this.tabOptions.Controls.Add(this.tabPageSimulation);
             this.tabOptions.Controls.Add(this.tabPageKeyboard);
@@ -3180,6 +3182,7 @@ namespace Menu
         private System.Windows.Forms.TabPage tabPageAudio;
         private System.Windows.Forms.TabPage tabPageVideo;
         private System.Windows.Forms.TabPage tabPageSceneEffects;
+        private System.Windows.Forms.TabPage tabPagePerformance;
         private System.Windows.Forms.NumericUpDown numericSoundVolumePercent;
         private System.Windows.Forms.Label labelSoundVolume;
         private System.Windows.Forms.Label labelSoundDetailLevel;
