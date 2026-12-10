@@ -156,6 +156,14 @@ namespace ORTS.Settings
         public int ExternalSoundPassThruPercent { get; set; } // higher = louder sound
 
         // Video settings:
+        [Default(100)]
+        public int ForestDensityPercent { get; set; }
+        [Default(true)]
+        public bool StaggerFarShadows { get; set; }
+        [Default(true)]
+        public bool RiverSceneReflections { get; set; }
+        [Default(true)]
+        public bool OptimizeDistantEffects { get; set; }
         [Default(true)]
         public bool DynamicShadows { get; set; }
         [Default(false)]

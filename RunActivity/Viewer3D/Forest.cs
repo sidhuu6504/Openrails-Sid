@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
+// COPYRIGHT 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -180,14 +180,22 @@ namespace Orts.Viewer3D
             }
 
 
-            var trees = new List<VertexPositionNormalTexture>(forest.Population * 6);
+            int density = Math.Clamp(Viewer.Settings.ForestDensityPercent, 25, 100);
+            int densityAccumulator = 0;
+            var trees = new List<VertexPositionNormalTexture>((int)(forest.Population * (long)density / 100) * 6);
             for (var i = 0; i < forest.Population; i++)
             {
                 var xnaTreePosition = new Vector3((0.5f - (float)random.NextDouble()) * forest.forestArea.X, 0, (0.5f - (float)random.NextDouble()) * forest.forestArea.Z);
-                Vector3.Transform(ref xnaTreePosition, ref position.XNAMatrix, out xnaTreePosition);
-
-                bool onTrack = false;
                 var scale = MathHelper.Lerp(forest.scaleRange.Minimum, forest.scaleRange.Maximum, (float)random.NextDouble());
+
+                // Advance the original random sequence even for skipped trees.
+                densityAccumulator += density;
+                if (densityAccumulator < 100)
+                    continue;
+                densityAccumulator -= 100;
+
+                Vector3.Transform(ref xnaTreePosition, ref position.XNAMatrix, out xnaTreePosition);
+                bool onTrack = false;
                 var treeSize = new Vector3(forest.treeSize.Width * scale, forest.treeSize.Height * scale, 1);
                 var heightComputed = false;
                 if (MaximumCenterlineOffset > 0 && sections != null && sections.Count > 0)

@@ -57,6 +57,53 @@ namespace Menu
         readonly NumericUpDown reflectionIntensity = new NumericUpDown();
         readonly CheckBox sceneEdgeAntialiasing = new CheckBox();
 
+        readonly NumericUpDown forestDensity = new NumericUpDown();
+        readonly CheckBox staggerFarShadows = new CheckBox();
+        readonly CheckBox riverSceneReflections = new CheckBox();
+        readonly CheckBox optimizeDistantEffects = new CheckBox();
+
+        void InitializePerformanceOptions()
+        {
+            tabPagePerformance.Text = catalog.GetString("Performance");
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(12),
+                ColumnCount = 2, RowCount = 4,
+            };
+            var forestLabel = new Label
+            {
+                Text = catalog.GetString("Forest density (%)"), AutoSize = true, Anchor = AnchorStyles.Left,
+            };
+            forestDensity.Minimum = 25;
+            forestDensity.Maximum = 100;
+            forestDensity.Increment = 5;
+            forestDensity.Value = Math.Clamp(Settings.ForestDensityPercent, 25, 100);
+            forestDensity.Width = 64;
+            forestDensity.AccessibleName = forestLabel.Text;
+            layout.Controls.Add(forestLabel, 0, 0);
+            layout.Controls.Add(forestDensity, 1, 0);
+
+            staggerFarShadows.AutoSize = true;
+            staggerFarShadows.Text = catalog.GetString("Stagger distant shadow updates");
+            staggerFarShadows.Checked = Settings.StaggerFarShadows;
+            layout.Controls.Add(staggerFarShadows, 0, 1);
+            layout.SetColumnSpan(staggerFarShadows, 2);
+
+            riverSceneReflections.AutoSize = true;
+            riverSceneReflections.Text = catalog.GetString("Reflect scenery in rivers (otherwise sky only)");
+            riverSceneReflections.Checked = Settings.RiverSceneReflections;
+            layout.Controls.Add(riverSceneReflections, 0, 2);
+            layout.SetColumnSpan(riverSceneReflections, 2);
+
+            optimizeDistantEffects.AutoSize = true;
+            optimizeDistantEffects.Text = catalog.GetString("Reduce distant shadow and reflection detail");
+            optimizeDistantEffects.Checked = Settings.OptimizeDistantEffects;
+            layout.Controls.Add(optimizeDistantEffects, 0, 3);
+            layout.SetColumnSpan(optimizeDistantEffects, 2);
+
+            tabPagePerformance.Controls.Add(layout);
+        }
+
         void InitializeSceneEffects()
         {
             tabPageSceneEffects.Text = catalog.GetString("Scene effects");
@@ -128,6 +175,7 @@ namespace Menu
 
             Settings = settings;
             InitializeSceneEffects();
+            InitializePerformanceOptions();
             UpdateManager = updateManager;
             TelemetryManager = telemetryManager;
             BaseDocumentationUrl = baseDocumentationUrl;
@@ -524,6 +572,10 @@ namespace Menu
             Settings.PlatformReflections = platformReflections.Checked;
             Settings.PlatformPuddles = platformPuddles.Checked;
             Settings.SceneEdgeAntialiasing = sceneEdgeAntialiasing.Checked;
+            Settings.ForestDensityPercent = (int)forestDensity.Value;
+            Settings.StaggerFarShadows = staggerFarShadows.Checked;
+            Settings.RiverSceneReflections = riverSceneReflections.Checked;
+            Settings.OptimizeDistantEffects = optimizeDistantEffects.Checked;
 
             // Simulation tab
             Settings.SimpleControlPhysics = checkSimpleControlsPhysics.Checked;

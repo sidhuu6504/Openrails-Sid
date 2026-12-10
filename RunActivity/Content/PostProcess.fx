@@ -11,6 +11,7 @@ sampler2D SceneGeometrySampler : register(s4) = sampler_state { Texture = <Scene
 float4x4 ReflectionProjection;
 float4x4 ReflectionInverseProjection;
 float ReflectionStrength;
+float LimitDistantReflections;
 float2 RouteSceneBlur;
 float SceneEdgeAA;
 float4 ColorGrade; // brightness, contrast, saturation, temperature
@@ -348,7 +349,8 @@ float4 PS_SceneReflection(VertexShaderOutput input) : COLOR0
 {
     float2 uv = input.TextureCoordinates;
     float4 surface = tex2Dlod(SceneGeometrySampler, float4(uv, 0, 0));
-    [branch] if (surface.z <= 0 || abs(surface.w) < 0.004f) return 0;
+    float distanceFade = 1.0f - LimitDistantReflections * smoothstep(90.0f, 160.0f, surface.z);
+    [branch] if (surface.z <= 0 || abs(surface.w) < 0.004f || distanceFade <= 0.0f) return 0;
 
     float2 ndc = float2(2 * uv.x - 1, 1 - 2 * uv.y);
     float4 viewRay = mul(float4(ndc, 1, 1), ReflectionInverseProjection);
@@ -404,7 +406,7 @@ float4 PS_SceneReflection(VertexShaderOutput input) : COLOR0
             float confidence = edge * (1 - smoothstep(thickness * 0.20f, thickness, refinedGap)) *
                 smoothstep(0.15f, 0.65f, separationDepth) *
                 (1 - smoothstep(stride * 17.0f, stride * 35.0f, distance));
-            float opacity = abs(surface.w) * ReflectionStrength * confidence * facing * separation;
+            float opacity = abs(surface.w) * ReflectionStrength * confidence * facing * separation * distanceFade;
             float3 reflected = tex2Dlod(SpriteTextureSampler, float4(hitUV, 0, 0)).rgb;
             float3 surfaceColor = tex2Dlod(SpriteTextureSampler, float4(uv, 0, 0)).rgb;
             // Keep partially covered hits from introducing dark speckles in bright wet paint.
@@ -421,7 +423,7 @@ float4 PS_ResolveReflection(VertexShaderOutput input) : COLOR0
 {
     float2 uv = input.TextureCoordinates;
     float4 receiver = tex2Dlod(SceneGeometrySampler, float4(uv, 0, 0));
-    [branch] if (receiver.z <= 0 || abs(receiver.w) < 0.004f) return 0;
+    [branch] if (receiver.z <= 0 || abs(receiver.w) < 0.004f || (LimitDistantReflections > 0.5f && receiver.z >= 160.0f)) return 0;
 
     float2 offset = PixelSize * (receiver.w < 0 ? 5.0f * RouteSceneBlur.y : 3.0f * RouteSceneBlur.x);
     float4 result = tex2D(SpriteTextureSampler, uv) * 2;

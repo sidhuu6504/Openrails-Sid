@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2013 by the Open Rails project.
+// COPYRIGHT 2013 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -54,8 +54,10 @@ namespace Orts.Formats.Msts
                     var zlib = reader.ReadUInt16();
                     if ((zlib & 0x20FF) != 0x0078) throw new InvalidDataException(String.Format("Incorrect signature; expected 'xx78', got '{0:X4}'", zlib));
 
-                    // The BufferedInMemoryStream is needed because DeflateStream only supports reading forwards - no seeking.
-                    return Texture2DFromReader(graphicsDevice, new BinaryReader(new BufferedInMemoryStream(new DeflateStream(stream, CompressionMode.Decompress))));
+                    // ACE payloads are read sequentially, including the mip offset tables.
+                    using var decompressedReader = new BinaryReader(new BufferedStream(
+                        new DeflateStream(stream, CompressionMode.Decompress, leaveOpen: true), 64 * 1024));
+                    return Texture2DFromReader(graphicsDevice, decompressedReader);
                 }
                 if (signature == "SIMISA@@")
                 {
@@ -154,6 +156,9 @@ namespace Orts.Formats.Msts
 
                 var buffer = new int[width * height];
                 var channelBuffers = new byte[8][];
+                foreach (var channel in channels)
+                    channelBuffers[(int)channel.Type] ??= new byte[width];
+                var packedChannel = new byte[(width + 7) / 8];
                 for (var imageIndex = 0; imageIndex < imageCount; imageIndex++)
                 {
                     var imageWidth = width / (int)Math.Pow(2, imageIndex);
@@ -162,18 +167,17 @@ namespace Orts.Formats.Msts
                     {
                         foreach (var channel in channels)
                         {
+                            var row = channelBuffers[(int)channel.Type];
                             if (channel.Size == 1)
                             {
-                                // 1bpp channels start with the MSB and work down to LSB and then the next byte.
-                                var bytes = reader.ReadBytes((int)Math.Ceiling((double)channel.Size * imageWidth / 8));
-                                channelBuffers[(int)channel.Type] = new byte[imageWidth];
+                                // 1bpp channels start with the MSB.
+                                ReadChannelRow(reader, packedChannel.AsSpan(0, (imageWidth + 7) / 8));
                                 for (var x = 0; x < imageWidth; x++)
-                                    channelBuffers[(int)channel.Type][x] = (byte)(((bytes[x / 8] >> (7 - (x % 8))) & 1) * 0xFF);
+                                    row[x] = (byte)(((packedChannel[x / 8] >> (7 - (x % 8))) & 1) * 0xFF);
                             }
                             else
                             {
-                                // 8bpp are simple.
-                                channelBuffers[(int)channel.Type] = reader.ReadBytes(imageWidth);
+                                ReadChannelRow(reader, row.AsSpan(0, imageWidth));
                             }
                         }
                         for (var x = 0; x < imageWidth; x++)
@@ -192,6 +196,17 @@ namespace Orts.Formats.Msts
             }
 
             return texture;
+        }
+
+        static void ReadChannelRow(BinaryReader reader, Span<byte> row)
+        {
+            while (!row.IsEmpty)
+            {
+                int read = reader.Read(row);
+                if (read == 0)
+                    throw new EndOfStreamException();
+                row = row.Slice(read);
+            }
         }
 
         static string StringToHex(string signature)
