@@ -84,6 +84,8 @@ namespace Orts.Viewer3D.Processes
 
         RenderFrame CurrentFrame;
         double TotalRealSeconds;
+        long scheduledAt;
+        internal FpsUpdateTimes CompletedUpdate { get; private set; }
 
         [CallOnThread("Render")]
         internal void StartUpdate(RenderFrame frame, double totalRealSeconds)
@@ -91,6 +93,7 @@ namespace Orts.Viewer3D.Processes
             Debug.Assert(State.Finished);
             CurrentFrame = frame;
             TotalRealSeconds = totalRealSeconds;
+            scheduledAt = Stopwatch.GetTimestamp();
             State.SignalStart();
         }
 
@@ -121,20 +124,32 @@ namespace Orts.Viewer3D.Processes
         [CallOnThread("Updater")]
         public void Update()
         {
+            var started = Stopwatch.GetTimestamp();
+            var frame = CurrentFrame;
+            frame.UpdateTimes = default;
+            frame.UpdateTimes.Dispatch = started - scheduledAt;
             Profiler.Start();
             try
             {
                 WatchdogToken.Ping();
-                CurrentFrame.Clear();
+                var stage = Stopwatch.GetTimestamp();
+                frame.Clear();
+                frame.UpdateTimes.Clear = Stopwatch.GetTimestamp() - stage;
                 if (Game.State != null)
                 {
-                    Game.State.Update(CurrentFrame, TotalRealSeconds);
-                    CurrentFrame.Sort();
+                    stage = Stopwatch.GetTimestamp();
+                    Game.State.Update(frame, TotalRealSeconds);
+                    frame.UpdateTimes.StateUpdate = Stopwatch.GetTimestamp() - stage;
+                    stage = Stopwatch.GetTimestamp();
+                    frame.Sort();
+                    frame.UpdateTimes.Sort = Stopwatch.GetTimestamp() - stage;
                 }
             }
             finally
             {
                 Profiler.Stop();
+                frame.UpdateTimes.Total = Stopwatch.GetTimestamp() - started;
+                CompletedUpdate = frame.UpdateTimes;
             }
         }
     }

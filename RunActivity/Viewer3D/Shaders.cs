@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009 - 2023 by the Open Rails project.
+// COPYRIGHT 2009 - 2023 by the Open Rails project.
 //
 // This file is part of Open Rails.
 //
@@ -74,6 +74,72 @@ namespace Orts.Viewer3D
             projectedLightColors.SetValue(colors);
         }
 
+        readonly EffectParameter wetSurfaceKind;
+        readonly EffectParameter wetWeather;
+        readonly EffectParameter wetReflectionMap;
+        readonly EffectParameter wetReflectionProjection;
+        readonly EffectParameter wetReflectionPlane;
+        readonly EffectParameter wetReflectionTexelSize;
+        readonly EffectParameter platformPuddlesEnabled;
+        readonly EffectParameter wetReflectionStrength;
+
+        internal bool SupportsWetReflection => wetReflectionMap != null;
+        readonly EffectParameter sceneReflectionGeometryEnabled;
+        internal bool SupportsSceneReflectionGeometry => sceneReflectionGeometryEnabled != null;
+        internal void SetSceneReflectionGeometry(bool enabled) => sceneReflectionGeometryEnabled?.SetValue(enabled ? 1f : 0f);
+        internal void SetWetReflection(Texture2D reflection, Matrix projection, float height)
+        {
+            if (wetReflectionMap == null) return;
+            wetReflectionMap.SetValue(reflection);
+            wetReflectionProjection.SetValue(projection);
+            wetReflectionPlane.SetValue(new Vector2(height, reflection == null ? 0f : 1f));
+            if (reflection != null)
+                wetReflectionTexelSize?.SetValue(new Vector2(1f / reflection.Width, 1f / reflection.Height));
+        }
+        internal void SetWetEffects(bool puddles, float strength)
+        {
+            platformPuddlesEnabled?.SetValue(puddles ? 1f : 0f);
+            wetReflectionStrength?.SetValue(strength);
+        }
+        internal void SetRouteWetSurfaces(RouteLightFile file)
+        {
+            Parameters["RoutePlatformWet"]?.SetValue(file?.PlatformWet?.Values ?? Vector3.One);
+            Parameters["RouteTrainWet"]?.SetValue(file?.TrainWet?.Values ?? Vector3.One);
+            Parameters["RouteTerrainWet"]?.SetValue(file?.TerrainWet?.Values ?? Vector3.One);
+        }
+
+        internal void SetWetSurface(float kind) => wetSurfaceKind?.SetValue(kind);
+        internal void SetWetWeather(Vector4 weather) => wetWeather?.SetValue(weather);
+
+        readonly EffectParameter routeLightCount;
+        readonly EffectParameter routeLightPositions;
+        readonly EffectParameter routeLightDirections;
+        readonly EffectParameter routeLightColors;
+        internal bool SupportsRouteLights => RouteLightCapacity > 0;
+        internal int RouteLightCapacity => Math.Min(routeLightPositions?.Elements.Count ?? 0, RouteLightRenderer.MaxLights);
+
+        internal void SetRouteLights(int count, Vector4[] positions, Vector4[] directions, Vector4[] colors)
+        {
+            routeLightCount.SetValue(count);
+            if (count == 0) return;
+            if (RouteLightCapacity == positions.Length)
+            {
+                routeLightPositions.SetValue(positions);
+                routeLightDirections.SetValue(directions);
+                routeLightColors.SetValue(colors);
+            }
+            else
+            {
+                // Older compiled effects have fewer slots. Fill only the entries they expose.
+                for (int i = 0; i < count; i++)
+                {
+                    routeLightPositions.Elements[i].SetValue(positions[i]);
+                    routeLightDirections.Elements[i].SetValue(directions[i]);
+                    routeLightColors.Elements[i].SetValue(colors[i]);
+                }
+            }
+        }
+
         readonly EffectParameter signalCastLightCount;
         readonly EffectParameter signalCastLightPositions;
         readonly EffectParameter signalCastLightDirections;
@@ -105,6 +171,7 @@ namespace Orts.Viewer3D
         readonly EffectParameter headlightRcpDistance;
         readonly EffectParameter headlightColor;
         readonly EffectParameter headlightFogExtinction;
+        readonly EffectParameter cabHeadlightView;
         readonly EffectParameter overcast;
         readonly EffectParameter viewerPos;
         readonly EffectParameter imageTextureIsNight;
@@ -237,10 +304,13 @@ namespace Orts.Viewer3D
 
         internal bool SupportsHeadlightFog => headlightFogExtinction != null;
 
-        internal void SetHeadlightFog(float mistStrength)
+        internal void SetHeadlightFog(float mistStrength, Vector3 cabView)
         {
-            // Keep the intense headlight core compact in dense air, on top of medium transmission.
-            headlightFogExtinction?.SetValue(0.053f * mistStrength * mistStrength);
+            // Scheduled fog already attenuates the cast through the scene medium.
+            // Add a small amount of extinction only in fog denser than that schedule.
+            float excessMist = MathF.Max(0f, mistStrength - 1f);
+            headlightFogExtinction?.SetValue(0.003f * excessMist * excessMist);
+            cabHeadlightView?.SetValue(cabView);
         }
 
         public void SetLightVector_ZFar(Vector3 sunDirection, int zFar)
@@ -256,7 +326,9 @@ namespace Orts.Viewer3D
             headlightPosition.SetValue(new Vector4(position, MathHelper.Clamp(lighting, 0, clampValue)));
             headlightDirection.SetValue(new Vector4(direction, 0.5f * (1 - minDotProduct))); // We want 50% brightness at the given dot product.
             headlightRcpDistance.SetValue(1f / distance); // Needed to be separated (direction * distance) because no pre-shaders are supported in XNA 4
-            headlightColor.SetValue(color);
+            var castColor = color;
+            castColor.W *= LightViewer.HeadlightCastScale;
+            headlightColor.SetValue(castColor);
         }
 
         public void SetHeadlightOff()
@@ -310,6 +382,19 @@ namespace Orts.Viewer3D
                 (projectedLightCount == null || projectedLightPositions == null ||
                  projectedLightDirections == null || projectedLightColors == null))
                 throw new InvalidDataException("Recompile SceneryShader128.fx and install Content/SceneryShader128.mgfx.");
+            wetSurfaceKind = Parameters["WetSurfaceKind"];
+            sceneReflectionGeometryEnabled = Parameters["SceneReflectionGeometryEnabled"];
+            wetWeather = Parameters["WetWeather"];
+            wetReflectionMap = Parameters["WetReflectionMap"];
+            wetReflectionProjection = Parameters["WetReflectionProjection"];
+            wetReflectionPlane = Parameters["WetReflectionPlane"];
+            wetReflectionTexelSize = Parameters["WetReflectionTexelSize"];
+            platformPuddlesEnabled = Parameters["PlatformPuddlesEnabled"];
+            wetReflectionStrength = Parameters["WetReflectionStrength"];
+            routeLightCount = Parameters["RouteLightCount"];
+            routeLightPositions = Parameters["RouteLightPositions"];
+            routeLightDirections = Parameters["RouteLightDirections"];
+            routeLightColors = Parameters["RouteLightColors"];
             signalCastLightCount = Parameters["SignalCastLightCount"];
             signalCastLightPositions = Parameters["SignalCastLightPositions"];
             signalCastLightDirections = Parameters["SignalCastLightDirections"];
@@ -324,6 +409,7 @@ namespace Orts.Viewer3D
             headlightRcpDistance = Parameters["HeadlightRcpDistance"];
             headlightColor = Parameters["HeadlightColor"];
             headlightFogExtinction = Parameters["HeadlightFogExtinction"];
+            cabHeadlightView = Parameters["CabHeadlightView"];
             overcast = Parameters["Overcast"];
             viewerPos = Parameters["ViewerPos"];
             imageTextureIsNight = Parameters["ImageTextureIsNight"];

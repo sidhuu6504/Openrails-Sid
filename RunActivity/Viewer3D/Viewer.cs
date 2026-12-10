@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017 by the Open Rails project.
 //
 // This file is part of Open Rails.
 //
@@ -60,6 +60,7 @@ namespace Orts.Viewer3D
         // Multi-threaded processes
         public LoaderProcess LoaderProcess { get; private set; }
         public UpdaterProcess UpdaterProcess { get; private set; }
+        internal RouteLightPreview RouteLightPreview { get; private set; }
         public RenderProcess RenderProcess { get; private set; }
         public SoundProcess SoundProcess { get; private set; }
         // Access to the XNA Game class
@@ -485,26 +486,68 @@ namespace Orts.Viewer3D
             UpdateAdapterInformation(GraphicsDevice.Adapter);
             DefaultViewport = GraphicsDevice.Viewport;
 
-            if (PlayerLocomotive == null) PlayerLocomotive = Simulator.InitialPlayerLocomotive();
-            SelectedTrain = PlayerTrain;
-            PlayerTrain.InitializePlayerTrainData();
-            if (PlayerTrain.TrainType == Train.TRAINTYPE.AI_PLAYERHOSTING  || PlayerTrain.Autopilot)
+            if (!Program.RouteLightEditing)
             {
-                Simulator.Trains[0].LeadLocomotive = null;
-                Simulator.Trains[0].LeadLocomotiveIndex = -1;
+                if (PlayerLocomotive == null) PlayerLocomotive = Simulator.InitialPlayerLocomotive();
+                SelectedTrain = PlayerTrain;
+                PlayerTrain.InitializePlayerTrainData();
+                if (PlayerTrain.TrainType == Train.TRAINTYPE.AI_PLAYERHOSTING || PlayerTrain.Autopilot)
+                {
+                    Simulator.Trains[0].LeadLocomotive = null;
+                    Simulator.Trains[0].LeadLocomotiveIndex = -1;
+                }
+                InitializeAutomaticTrackSounds();
             }
-
-            InitializeAutomaticTrackSounds();
 
             TextureManager = new SharedTextureManager(this, GraphicsDevice);
 
-            AdjustCabHeight(DisplaySize.X, DisplaySize.Y); // needs TextureManager
+            if (!Program.RouteLightEditing) AdjustCabHeight(DisplaySize.X, DisplaySize.Y); // needs TextureManager
 
             MaterialManager = new SharedMaterialManager(this);
             ShapeManager = new SharedShapeManager(this);
             SignalTypeDataManager = new SignalTypeDataManager(this);
 
             WindowManager = new WindowManager(this);
+            if (!Program.RouteLightEditing) InitializeGameWindows();
+
+            InitializeTrackProfiles();
+            World = new World(this, Simulator.ClockTime);
+            if (Program.RouteLightEditing)
+            {
+                RouteLightPreview = new RouteLightPreview(this);
+                RouteLightPreview.ActivateCamera();
+                LoadInitialWorld();
+                return;
+            }
+
+            ViewerSounds = new SoundSource(this, soundSource => new[]
+            {
+                new SoundStream(soundSource, soundStream => new[]
+                {
+                    new ORTSDiscreteTrigger(soundStream, Event.TakeScreenshot, ORTSSoundCommand.Precompiled(Path.Combine(ContentPath, "TakeScreenshot.wav"), soundStream)),
+                }),
+            });
+            SoundProcess.AddSoundSource(this, ViewerSounds);
+            Simulator.Confirmer.PlayErrorSound += (s, e) =>
+            {
+                if (World.GameSounds != null)
+                    World.GameSounds.HandleEvent(Event.ControlError);
+            };
+            Simulator.Confirmer.DisplayMessage += (s, e) => MessagesWindow.AddMessage(e.Key, e.Text, e.Duration);
+
+            if (CabCamera.IsAvailable || ThreeDimCabCamera.IsAvailable)
+                ActivateCabCamera();
+            else
+                CameraActivate();
+
+            LoadInitialWorld();
+            PlayerLocomotiveViewer = World.Trains.GetViewer(PlayerLocomotive);
+            SetCommandReceivers();
+            InitReplay();
+        }
+
+        void InitializeGameWindows()
+        {
             MessagesWindow = new MessagesWindow(WindowManager);
             NoticeWindow = new NoticeWindow(WindowManager);
             PauseWindow = new PauseWindow(WindowManager);
@@ -541,7 +584,10 @@ namespace Orts.Viewer3D
             WindowManager.Initialize();
 
             InfoDisplay = new InfoDisplay(this);
+        }
 
+        void InitializeTrackProfiles()
+        {
             // Load track profiles before considering the world/scenery
             // Creates profile(s) and loads materials into SceneryMaterials
             if (TRPFile.CreateTrackProfile(this, Simulator.RoutePath, out TRPs))
@@ -556,28 +602,10 @@ namespace Orts.Viewer3D
             else // Using default track profile
                 Trace.TraceInformation("No track profiles found in TrackProfiles folder, using default track profile.");
 
-            World = new World(this, Simulator.ClockTime);
+        }
 
-            ViewerSounds = new SoundSource(this, soundSource => new[]
-            {
-                new SoundStream(soundSource, soundStream => new[]
-                {
-                    new ORTSDiscreteTrigger(soundStream, Event.TakeScreenshot, ORTSSoundCommand.Precompiled(Path.Combine(ContentPath, "TakeScreenshot.wav"), soundStream)),
-                }),
-            });
-            SoundProcess.AddSoundSource(this, ViewerSounds);
-            Simulator.Confirmer.PlayErrorSound += (s, e) =>
-            {
-                if (World.GameSounds != null)
-                    World.GameSounds.HandleEvent(Event.ControlError);
-            };
-            Simulator.Confirmer.DisplayMessage += (s, e) => MessagesWindow.AddMessage(e.Key, e.Text, e.Duration);
-
-            if (CabCamera.IsAvailable || ThreeDimCabCamera.IsAvailable)
-                ActivateCabCamera();
-            else
-                CameraActivate();
-
+        void LoadInitialWorld()
+        {
             // Prepare the world to be loaded and then load it from the correct thread for debugging/tracing purposes.
             // This ensures that a) we have all the required objects loaded when the 3D view first appears and b) that
             // all loading is performed on a single thread that we can handle in debugging and tracing.
@@ -585,12 +613,6 @@ namespace Orts.Viewer3D
             MaterialManager.LoadPrep();
             LoadMemoryThreshold = Game.HostProcess.CPUMemoryVirtualLimit - 512 * 1024 * 1024;
             Load();
-
-            // MUST be after loading is done! (Or we try and load shapes on the main thread.)
-            PlayerLocomotiveViewer = World.Trains.GetViewer(PlayerLocomotive);
-
-            SetCommandReceivers();
-            InitReplay();
         }
 
         /// <summary>
@@ -777,7 +799,7 @@ namespace Orts.Viewer3D
         public void Load()
         {
             World.Load();
-            WindowManager.Load();
+            if (RouteLightPreview == null) WindowManager.Load();
         }
 
         [CallOnThread("Updater")]
@@ -786,10 +808,26 @@ namespace Orts.Viewer3D
             RealTime += elapsedRealTime;
             var elapsedTime = new ElapsedTime(Simulator.GetElapsedClockSeconds(elapsedRealTime), elapsedRealTime);
 
+            if (RouteLightPreview != null)
+            {
+                RouteLightPreview.Update(elapsedTime);
+                UserInput.Handled();
+                World.Update(elapsedTime);
+                if (frame.IsScreenChanged) Camera.ScreenChanged();
+                Camera.Update(elapsedTime);
+                frame.PrepareFrame(this);
+                Camera.PrepareFrame(frame, elapsedTime);
+                frame.PrepareFrame(elapsedTime);
+                World.PrepareFrame(frame, elapsedTime);
+                return;
+            }
+
             // auto save
             if (Simulator.Settings.AutoSaveActive && RealTime > AutoSaveDueAt && !Simulator.Paused)
             {
+                var saveStarted = Stopwatch.GetTimestamp();
                 GameStateRunActivity.Save();
+                frame.UpdateTimes.AutoSave = Stopwatch.GetTimestamp() - saveStarted;
                 AutoSaveDueAt = RealTime + Simulator.Settings.AutoSaveInterval * 60;
             }
 
@@ -810,7 +848,10 @@ namespace Orts.Viewer3D
                 (Camera as TrackingCamera).SwapCameras();
             }
             float updaterTimeS = UpdaterProcess.Profiler.Wall.Value / 100.0f * elapsedTime.ClockSeconds; // Let simulator know how long updates are taking
-            Simulator.Update(elapsedTime.ClockSeconds, updaterTimeS);
+            float solarHeight = Settings.UseMSTSEnv ? World.MSTSSky.mstsskysolarDirection.Y : World.Sky.SolarDirection.Y;
+            var simulationStarted = Stopwatch.GetTimestamp();
+            Simulator.Update(elapsedTime.ClockSeconds, updaterTimeS, solarHeight < 0);
+            frame.UpdateTimes.Simulation = Stopwatch.GetTimestamp() - simulationStarted;
             if (PlayerLocomotive.Train.BrakingTime == -2) // We just had a wagon with stuck brakes
             {
                 LoadDefectCarSound(PlayerLocomotive.Train.Cars[-(int)PlayerLocomotive.Train.ContinuousBrakingTime], "BrakesStuck.sms");
@@ -909,6 +950,7 @@ namespace Orts.Viewer3D
 
             Simulator.ActiveMovingTable = FindActiveMovingTable();
 
+            var preparationStarted = Stopwatch.GetTimestamp();
             frame.PrepareFrame(this);
             Camera.PrepareFrame(frame, elapsedTime);
             frame.PrepareFrame(elapsedTime);
@@ -923,6 +965,7 @@ namespace Orts.Viewer3D
                 OutOfFocusWindow.Visible = !this.Game.IsActive;
 
             WindowManager.PrepareFrame(frame, elapsedTime);
+            frame.UpdateTimes.Prepare = Stopwatch.GetTimestamp() - preparationStarted;
 
             SwitchPanelModule.SendSwitchPanelIfChanged();
             
@@ -1699,16 +1742,20 @@ namespace Orts.Viewer3D
         [CallOnThread("Loader")]
         public void Mark()
         {
-            WindowManager.Mark();
+            if (RouteLightPreview == null) WindowManager.Mark();
         }
 
         [CallOnThread("Render")]
         internal void Terminate()
         {
-            InfoDisplay.Terminate();
+            InfoDisplay?.Terminate();
             WindowManager.Speedometer.Dispose();
             MaterialManager.PantographSparkMaterial.Dispose();
+            RouteLightPreview?.Dispose();
             MaterialManager.FogLightRenderer.Dispose();
+            MaterialManager.RiverReflection.Dispose();
+            MaterialManager.PuddleReflection.Dispose();
+            MaterialManager.SceneryBatcher.Dispose();
         }
 
         private int trainCount;
@@ -1844,7 +1891,7 @@ namespace Orts.Viewer3D
 
         internal void BeginRender(RenderFrame frame)
         {
-            if (frame.IsScreenChanged)
+            if (RouteLightPreview == null && frame.IsScreenChanged)
             {
                 WindowManager.ScreenChanged();
                 AdjustCabHeight(DisplaySize.X, DisplaySize.Y);
@@ -1855,6 +1902,7 @@ namespace Orts.Viewer3D
 
         internal void EndRender(RenderFrame frame)
         {
+            if (RouteLightPreview != null) return;
             // VisibilityState is used to delay calling SaveScreenshot() by one render cycle.
             // We want the hiding of the MessageWindow to take effect on the screen before the screen content is saved.
             if (Visibility == VisibilityState.Hidden)  // Test for Hidden state must come before setting Hidden state.

@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014, 2015 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014, 2015 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -189,6 +189,9 @@ namespace Orts.Viewer3D.RollingStock
             // Independent light switches: no action on release, toggle once on press.
             UserInputCommands.Add(UserCommand.ControlWhiteMarker, new Action[] { Noop, () => new WhiteMarkerCommand(Viewer.Log, !Locomotive.WhiteMarker) });
             UserInputCommands.Add(UserCommand.ControlRedMarker, new Action[] { Noop, () => new RedMarkerCommand(Viewer.Log, !Locomotive.RedMarker) });
+            UserInputCommands.Add(UserCommand.ControlInactiveWhiteMarker, new Action[] { Noop, () => new WhiteMarkerCommand(Viewer.Log, !Locomotive.InactiveWhiteMarker, inactiveCab: true) });
+            UserInputCommands.Add(UserCommand.ControlInactiveRedMarker, new Action[] { Noop, () => new RedMarkerCommand(Viewer.Log, !Locomotive.InactiveRedMarker, inactiveCab: true) });
+            UserInputCommands.Add(UserCommand.ControlInactiveHeadlight, new Action[] { Noop, () => new InactiveHeadlightCommand(Viewer.Log, (Locomotive.InactiveHeadlight + 1) % 3) });
             UserInputCommands.Add(UserCommand.ControlFlasherLight, new Action[] { Noop, () => new FlasherLightCommand(Viewer.Log, !Locomotive.FlasherLight) });
             UserInputCommands.Add(UserCommand.ControlPantoSpark, new Action[] { Noop, () => new PantoSparkCommand(Viewer.Log, !Locomotive.PantoSpark) });
             UserInputCommands.Add(UserCommand.ControlTorchSignal, new Action[] { Noop, () => new TorchSignalCommand(Viewer.Log, !Locomotive.TorchSignal) });

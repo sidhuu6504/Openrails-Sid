@@ -1864,19 +1864,15 @@ namespace Orts.Viewer3D
             if (UserInput.IsDown(UserCommand.CameraPanDown)) RotateDown(speed);
             if (UserInput.IsDown(UserCommand.CameraPanLeft)) RotateRight(-speed);
             if (UserInput.IsDown(UserCommand.CameraPanRight)) RotateRight(speed);
-            float x = 0.0f, y = 0.0f, z = 0.0f;
+            float x = 0.0f, y = 0.0f;
 
-            // Move camera
-            if (UserInput.IsDown(UserCommand.CameraZoomIn))
+            // Page Up and Page Down move along the current view. Caps Lock selects the car axis.
+            float travel = (UserInput.IsDown(UserCommand.CameraZoomIn) ? 1f : 0f) -
+                (UserInput.IsDown(UserCommand.CameraZoomOut) ? 1f : 0f);
+            if (travel != 0f)
             {
-                z = speed * 5;
-                MoveCameraXYZ(0, 0, z);
-
-            }
-            if (UserInput.IsDown(UserCommand.CameraZoomOut))
-            {
-                z = speed * -5;
-                MoveCameraXYZ(0, 0, z);
+                bool alongCarAxis = UserInput.CapsLockOn;
+                MoveAlongView(travel * speed * 5f, alongCarAxis);
             }
             // Move camera
             if (UserInput.IsDown(UserCommand.CameraRotateUp))
@@ -1919,7 +1915,7 @@ namespace Orts.Viewer3D
                 CommandStartTime = Viewer.Simulator.ClockTime;
             if (UserInput.IsPressed(UserCommand.CameraRotateUp) || UserInput.IsPressed(UserCommand.CameraRotateDown)
                 || UserInput.IsPressed(UserCommand.CameraRotateLeft) || UserInput.IsPressed(UserCommand.CameraRotateRight))
-                new CameraMoveXYZCommand(Viewer.Log, CommandStartTime, Viewer.Simulator.ClockTime, x, y, z);
+                new CameraMoveXYZCommand(Viewer.Log, CommandStartTime, Viewer.Simulator.ClockTime, x, y, 0f);
 
         }
         public void MoveCameraXYZ(float x, float y, float z)
@@ -1929,10 +1925,27 @@ namespace Orts.Viewer3D
                 x = -x;
                 z = -z;
             }
-            attachedLocation.X += x;
-            attachedLocation.Y += y;
-            attachedLocation.Z += z;
-            viewPointLocation.X = attachedLocation.X; viewPointLocation.Y = attachedLocation.Y; viewPointLocation.Z = attachedLocation.Z;
+            MoveAttachedCamera(new Vector3(x, y, z));
+        }
+
+        internal void MoveAlongView(float distance, bool alongCarAxis)
+        {
+            if (alongCarAxis)
+            {
+                MoveCameraXYZ(0f, 0f, distance);
+                return;
+            }
+
+            // Camera rotation is car-local. The same axes are used to build the attached view.
+            var movement = Vector3.Transform(new Vector3(0f, 0f, distance),
+                Matrix.CreateRotationX(RotationXRadians) * Matrix.CreateRotationY(RotationYRadians));
+            MoveAttachedCamera(movement);
+        }
+
+        void MoveAttachedCamera(Vector3 movement)
+        {
+            attachedLocation += movement;
+            viewPointLocation = attachedLocation;
             if (attachedCar != null) UpdateLocation(attachedCar.WorldPosition);
         }
 

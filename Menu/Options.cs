@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -48,6 +48,57 @@ namespace Menu
             public string Name { get; set; }
         }
 
+        readonly CheckBox wetReflections = new CheckBox();
+        readonly CheckBox platformPuddles = new CheckBox();
+        readonly NumericUpDown reflectionIntensity = new NumericUpDown();
+        readonly CheckBox sceneEdgeAntialiasing = new CheckBox();
+
+        void InitializeSceneEffects()
+        {
+            tabPageSceneEffects.Text = catalog.GetString("Scene effects");
+            tabPageSceneEffects.UseVisualStyleBackColor = true;
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(12),
+                ColumnCount = 2, RowCount = 4,
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            wetReflections.AutoSize = true;
+            wetReflections.Text = catalog.GetString("Wet reflections");
+            wetReflections.Checked = Settings.WetReflections;
+            layout.Controls.Add(wetReflections, 0, 0);
+            layout.SetColumnSpan(wetReflections, 2);
+
+            var reflectionLabel = new Label
+            {
+                AutoSize = true, Anchor = AnchorStyles.Left,
+                Text = catalog.GetString("Reflection strength (%)"),
+            };
+            reflectionIntensity.Minimum = 0;
+            reflectionIntensity.Maximum = 100;
+            reflectionIntensity.Increment = 5;
+            reflectionIntensity.Value = Math.Clamp(Settings.SceneReflectionIntensity, 0, 100);
+            reflectionIntensity.Width = 64;
+            reflectionIntensity.AccessibleName = reflectionLabel.Text;
+            reflectionIntensity.Enabled = wetReflections.Checked;
+            wetReflections.CheckedChanged += (_, _) => reflectionIntensity.Enabled = wetReflections.Checked;
+            layout.Controls.Add(reflectionLabel, 0, 1);
+            layout.Controls.Add(reflectionIntensity, 1, 1);
+
+            platformPuddles.AutoSize = true;
+            platformPuddles.Text = catalog.GetString("Platform puddles");
+            platformPuddles.Checked = Settings.PlatformPuddles;
+            layout.Controls.Add(platformPuddles, 0, 2);
+            layout.SetColumnSpan(platformPuddles, 2);
+            sceneEdgeAntialiasing.AutoSize = true;
+            sceneEdgeAntialiasing.Text = catalog.GetString("3D scene edge anti-aliasing");
+            sceneEdgeAntialiasing.Checked = Settings.SceneEdgeAntialiasing;
+            layout.Controls.Add(sceneEdgeAntialiasing, 0, 3);
+            layout.SetColumnSpan(sceneEdgeAntialiasing, 2);
+            tabPageSceneEffects.Controls.Add(layout);
+        }
+
         public OptionsForm(UserSettings settings, UpdateManager updateManager, TelemetryManager telemetryManager, string baseDocumentationUrl)
         {
             InitializeComponent();
@@ -55,6 +106,7 @@ namespace Menu
             Localizer.Localize(this, catalog);
 
             Settings = settings;
+            InitializeSceneEffects();
             UpdateManager = updateManager;
             TelemetryManager = telemetryManager;
             BaseDocumentationUrl = baseDocumentationUrl;
@@ -443,6 +495,10 @@ namespace Menu
             Settings.DayAmbientLight = (int)trackDayAmbientLight.Value;
             Settings.DoubleWire = checkDoubleWire.Checked;
             Settings.AntiAliasing = trackAntiAliasing.Value;
+            Settings.SceneReflectionIntensity = (int)reflectionIntensity.Value;
+            Settings.WetReflections = wetReflections.Checked;
+            Settings.PlatformPuddles = platformPuddles.Checked;
+            Settings.SceneEdgeAntialiasing = sceneEdgeAntialiasing.Checked;
 
             // Simulation tab
             Settings.SimpleControlPhysics = checkSimpleControlsPhysics.Checked;

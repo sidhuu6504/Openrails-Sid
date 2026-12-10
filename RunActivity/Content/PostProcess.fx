@@ -6,6 +6,13 @@ sampler2D SpriteTextureSampler : register(s0) = sampler_state { Texture = <Sprit
 sampler2D SolarSampler : register(s1) = sampler_state { Texture = <SolarTexture>; MinFilter = Linear; MagFilter = Linear; AddressU = Clamp; AddressV = Clamp; };
 sampler2D SunShadowNear : register(s2) = sampler_state { Texture = <SunShadowNearTexture>; MinFilter = Linear; MagFilter = Linear; AddressU = Clamp; AddressV = Clamp; };
 sampler2D SunShadowFar : register(s3) = sampler_state { Texture = <SunShadowFarTexture>; MinFilter = Linear; MagFilter = Linear; AddressU = Clamp; AddressV = Clamp; };
+Texture2D SceneGeometry;
+sampler2D SceneGeometrySampler : register(s4) = sampler_state { Texture = <SceneGeometry>; MinFilter = Point; MagFilter = Point; AddressU = Clamp; AddressV = Clamp; };
+float4x4 ReflectionProjection;
+float4x4 ReflectionInverseProjection;
+float ReflectionStrength;
+float2 RouteSceneBlur;
+float SceneEdgeAA;
 float2 PixelSize;
 float2 SunScreenPos;
 float2 SunDiscUV;
@@ -45,7 +52,7 @@ float GetLuma(float3 rgb)
 // =======================================================================
 float3 ApplyFXAA(float2 uv)
 {
-    float FXAA_SPAN_MAX = 8.0;
+    float FXAA_SPAN_MAX = 5.0;
     float FXAA_REDUCE_MUL = 1.0 / 8.0;
     float FXAA_REDUCE_MIN = 1.0 / 128.0;
 
@@ -64,6 +71,8 @@ float3 ApplyFXAA(float2 uv)
     float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
     float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
 
+    // A contrast gate keeps fine textures sharp and avoids extra taps on flat pixels.
+    [branch] if (lumaMax - lumaMin < max(0.038f, 0.16f * lumaMax)) return rgbM;
     float lumaL = (lumaNW + lumaNE + lumaSW + lumaSE) * 0.25;
     float rangeL = abs(lumaL - lumaM);
     float blendL = max(0.0, (rangeL / max(lumaMax - lumaMin, 0.0001)) - 0.25) * (1.0 / 0.75);
@@ -91,7 +100,7 @@ float3 ApplyFXAA(float2 uv)
     float3 finalAA = ((lumaB < lumaMin) || (lumaB > lumaMax)) ? rgbA : rgbB;
 
     float3 avgColor = (rgbNW + rgbNE + rgbSW + rgbSE + rgbM) * 0.2;
-    return lerp(finalAA, avgColor, blendL * 0.25);
+    return lerp(rgbM, lerp(finalAA, avgColor, blendL * 0.10f), 0.80f);
 }
 
 // =======================================================================
@@ -277,7 +286,7 @@ float3 ApplySunset(float3 color, float3 ray, float sky)
 float4 PS_Main(VertexShaderOutput input) : COLOR0
 {
     float2 uv = input.TextureCoordinates;
-    float3 color = ApplyFXAA(uv);
+    float3 color = SceneEdgeAA > 0.5f ? ApplyFXAA(uv) : tex2D(SpriteTextureSampler, uv).rgb;
     if (SunStrength > 0.001 || SunsetStrength > 0.001)
     {
         float3 worldRay = WorldRay(uv);
@@ -296,6 +305,133 @@ float4 PS_Main(VertexShaderOutput input) : COLOR0
     }
 
     return float4(saturate(color + ComputeBloom(uv)), 1.0) * input.Color;
+}
+
+float3 UnpackSceneNormal(float2 packed)
+{
+    float3 normal = float3(packed, 1 - abs(packed.x) - abs(packed.y));
+    float folded = saturate(-normal.z);
+    normal.xy += float2(normal.x < 0 ? folded : -folded, normal.y < 0 ? folded : -folded);
+    return normalize(normal);
+}
+
+float2 ProjectScenePoint(float3 viewPosition)
+{
+    float4 clip = mul(float4(viewPosition, 1), ReflectionProjection);
+    return float2(clip.x, -clip.y) * (0.5f / max(clip.w, 0.01f)) + 0.5f;
+}
+
+// Ray-march the opaque scene depth, then sample its saved colour at the hit.
+float4 PS_SceneReflection(VertexShaderOutput input) : COLOR0
+{
+    float2 uv = input.TextureCoordinates;
+    float4 surface = tex2Dlod(SceneGeometrySampler, float4(uv, 0, 0));
+    [branch] if (surface.z <= 0 || abs(surface.w) < 0.004f) return 0;
+
+    float2 ndc = float2(2 * uv.x - 1, 1 - 2 * uv.y);
+    float4 viewRay = mul(float4(ndc, 1, 1), ReflectionInverseProjection);
+    float3 origin = viewRay.xyz * (surface.z / max(-viewRay.z, 0.00001f));
+    float3 normal = UnpackSceneNormal(surface.xy);
+    float3 ray = reflect(normalize(origin), normal);
+    float stride = lerp(0.44f, 2.6f, saturate(surface.z / 120.0f));
+    origin += normal * max(0.08f, stride * 0.22f);
+    float previousDistance = 0;
+    float previousGap = -1;
+    [loop] for (int stepIndex = 0; stepIndex < 16; stepIndex++)
+    {
+        float distance = stride * (1 + stepIndex) * (1 + stepIndex * 0.08f);
+        float3 samplePosition = origin + ray * distance;
+        if (samplePosition.z >= -0.12f) break;
+        float2 hitUV = ProjectScenePoint(samplePosition);
+        if (any(hitUV <= 0.001f) || any(hitUV >= 0.999f)) break;
+
+        float hitDepth = tex2Dlod(SceneGeometrySampler, float4(hitUV, 0, 0)).z;
+        if (hitDepth <= 0)
+        {
+            previousDistance = distance;
+            previousGap = -1;
+            continue;
+        }
+
+        float gap = -samplePosition.z - hitDepth;
+        float thickness = 0.35f + 0.018f * hitDepth + stride * 0.90f;
+        if (previousGap <= 0 && gap > 0 && gap < thickness && abs(hitDepth - surface.z) > 0.15f)
+        {
+            float lower = previousDistance;
+            float upper = distance;
+            [unroll] for (int refine = 0; refine < 3; refine++)
+            {
+                float mid = (lower + upper) * 0.5f;
+                float3 midPosition = origin + ray * mid;
+                float depth = tex2Dlod(SceneGeometrySampler, float4(ProjectScenePoint(midPosition), 0, 0)).z;
+                if (depth > 0 && -midPosition.z > depth) upper = mid;
+                else lower = mid;
+            }
+
+            hitUV = ProjectScenePoint(origin + ray * upper);
+            float4 hitSurface = tex2Dlod(SceneGeometrySampler, float4(hitUV, 0, 0));
+            float3 hitNormal = UnpackSceneNormal(hitSurface.xy);
+            // Reject back faces and very short self-intersections.
+            float facing = lerp(0.32f, 1.0f, smoothstep(-0.16f, 0.32f, -dot(ray, hitNormal)));
+            float separation = smoothstep(0.18f, 0.70f, upper);
+            if (hitSurface.z <= 0 || facing * separation < 0.001f) return 0;
+            float edgeDistance = min(min(hitUV.x, hitUV.y), min(1 - hitUV.x, 1 - hitUV.y));
+            float edge = smoothstep(0.005f, 0.10f, edgeDistance);
+            float separationDepth = abs(hitSurface.z - surface.z);
+            float refinedGap = max(0, -(origin + ray * upper).z - hitSurface.z);
+            float confidence = edge * (1 - smoothstep(thickness * 0.20f, thickness, refinedGap)) *
+                smoothstep(0.15f, 0.65f, separationDepth) *
+                (1 - smoothstep(stride * 17.0f, stride * 35.0f, distance));
+            float opacity = abs(surface.w) * ReflectionStrength * confidence * facing * separation;
+            float3 reflected = tex2Dlod(SpriteTextureSampler, float4(hitUV, 0, 0)).rgb;
+            float3 surfaceColor = tex2Dlod(SpriteTextureSampler, float4(uv, 0, 0)).rgb;
+            // Keep partially covered hits from introducing dark speckles in bright wet paint.
+            reflected = max(surfaceColor * 0.88f, reflected);
+            return float4(reflected * opacity, opacity);
+        }
+        previousDistance = distance;
+        previousGap = gap;
+    }
+    return 0;
+}
+
+float4 PS_ResolveReflection(VertexShaderOutput input) : COLOR0
+{
+    float2 uv = input.TextureCoordinates;
+    float4 receiver = tex2Dlod(SceneGeometrySampler, float4(uv, 0, 0));
+    [branch] if (receiver.z <= 0 || abs(receiver.w) < 0.004f) return 0;
+
+    float2 offset = PixelSize * (receiver.w < 0 ? 5.0f * RouteSceneBlur.y : 3.0f * RouteSceneBlur.x);
+    float4 result = tex2D(SpriteTextureSampler, uv) * 2;
+    float total = 2;
+    const float2 directions[4] = { float2(-1, 0), float2(1, 0), float2(0, -1), float2(0, 1) };
+    [unroll] for (int i = 0; i < 4; i++)
+    {
+        float2 sampleUV = uv + offset * directions[i];
+        float4 sampleSurface = tex2Dlod(SceneGeometrySampler, float4(sampleUV, 0, 0));
+        float weight = saturate(1 - abs(sampleSurface.z - receiver.z) / (0.08f * receiver.z + 0.32f));
+        weight *= step(0.004f, abs(sampleSurface.w));
+        weight *= step(0.0f, receiver.w * sampleSurface.w);
+        result += tex2D(SpriteTextureSampler, sampleUV) * weight;
+        total += weight;
+    }
+    return result / total;
+}
+
+technique ResolveSceneReflection
+{
+    pass P0
+    {
+        PixelShader = compile ps_4_0 PS_ResolveReflection();
+    }
+}
+
+technique SceneReflection
+{
+    pass P0
+    {
+        PixelShader = compile ps_4_0 PS_SceneReflection();
+    }
 }
 
 technique ScatterSun

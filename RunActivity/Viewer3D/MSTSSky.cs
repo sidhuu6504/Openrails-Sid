@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -610,7 +610,8 @@ namespace Orts.Viewer3D
             Viewer.World.MSTSSky.MSTSSkyMesh.drawIndex = 2;
 
             graphicsDevice.BlendState = BlendState.NonPremultiplied;
-            graphicsDevice.RasterizerState = RasterizerState.CullClockwise;
+            graphicsDevice.RasterizerState = Viewer.MaterialManager.RenderingWaterReflection
+                ? RasterizerState.CullCounterClockwise : RasterizerState.CullClockwise;
 
             // Send the transform matrices to the shader
             int mstsskyRadius = Viewer.World.MSTSSky.MSTSSkyMesh.mstsskyRadius;
@@ -637,7 +638,8 @@ namespace Orts.Viewer3D
                     MSTSSkyShader.CurrentTechnique = MSTSSkyShader.Techniques["Clouds"];
                     Viewer.World.MSTSSky.MSTSSkyMesh.drawIndex = 3;
 
-                    graphicsDevice.RasterizerState = RasterizerState.CullCounterClockwise;
+                    graphicsDevice.RasterizerState = Viewer.MaterialManager.RenderingWaterReflection
+                        ? RasterizerState.CullClockwise : RasterizerState.CullCounterClockwise;
 
                     ShaderPassesClouds[0].Reset();
                     while (ShaderPassesClouds[0].MoveNext())

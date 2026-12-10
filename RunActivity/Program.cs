@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2013 by the Open Rails project.
+// COPYRIGHT 2013 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -36,8 +36,27 @@ namespace Orts
         internal static extern bool SetDllDirectory(string pathName);
     }
 
+    public static class RouteLightEditorHost
+    {
+        public static void Open(string routeDirectory, bool night)
+        {
+            Program.RouteLightEditing = true;
+            Program.Main(new[]
+            {
+                "-route-preview", "-AutoSaveActive=false", "-FullScreen=false", "-WindowSize=1280x800",
+                "-DynamicShadows=false", "-ShadowAllShapes=false", "-ShadowMapCount=0",
+                "-DistantMountains=false", "-AntiAliasing=1", "-ViewingDistance=1050",
+                "-LODViewingExtension=false", "-LODBias=-25", "-SoundDetailLevel=0",
+                "-PerformanceTuner=false", "-UseMSTSEnv=false", "-ActWeatherRandomizationLevel=0",
+                "-Logging=true", "-LoggingFilename=RouteLightEditorLog.txt",
+                routeDirectory, night ? "79200" : "54000",
+            });
+        }
+    }
+
     static class Program
     {
+        internal static bool RouteLightEditing { get; set; }
         public static Simulator Simulator;
         public static Viewer Viewer;
         public static MapViewer MapForm;
@@ -50,7 +69,7 @@ namespace Orts
         /// The main entry point for the application.
         /// </summary>
         [ThreadName("Render")]
-        static void Main(string[] args)
+        internal static void Main(string[] args)
         {
             var options = args.Where(a => a.StartsWith("-") || a.StartsWith("/")).Select(a => a.Substring(1));
             var settings = new UserSettings(options);
@@ -60,8 +79,11 @@ namespace Orts
             path = Path.Combine(path, (Environment.Is64BitProcess) ? "X64" : "X86");
             NativeMethods.SetDllDirectory(path);
 
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
+            if (!RouteLightEditing)
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+            }
 
             var game = new Game(settings);
             game.PushState(new GameStateRunActivity(args));

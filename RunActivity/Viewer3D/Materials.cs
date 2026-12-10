@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -251,7 +251,18 @@ namespace Orts.Viewer3D
     [CallOnThread("Loader")]
     public class SharedMaterialManager
     {
+        internal readonly SceneryBatcher SceneryBatcher = new SceneryBatcher();
+        internal readonly RenderFrame.WaterReflectionCapture RiverReflection = new RenderFrame.WaterReflectionCapture();
+        internal readonly RenderFrame.WaterReflectionCapture PuddleReflection = new RenderFrame.WaterReflectionCapture();
         readonly Viewer Viewer;
+        RouteLightRenderer routeLights;
+
+        internal RouteLightFile RouteAppearance { get; private set; }
+        internal void ReloadRouteLights(RouteLightFile file, bool logLoad = true)
+        {
+            routeLights = new RouteLightRenderer(file, Viewer.Tiles, logLoad);
+            RouteAppearance = file;
+        }
         IDictionary<(string, string, int, float, Effect), Material> Materials = new Dictionary<(string, string, int, float, Effect), Material>();
         IDictionary<(string, string, int, float, Effect), bool> MaterialMarks = new Dictionary<(string, string, int, float, Effect), bool>();
 
@@ -273,6 +284,11 @@ namespace Orts.Viewer3D
         internal readonly CabInteriorLightShader CabInteriorLights;
         public readonly ShadowMapShader ShadowMapShader;
         public readonly SkyShader SkyShader;
+        internal readonly WaterShader WaterShader;
+        internal readonly Texture2D WaterNormalTexture;
+        internal bool RenderingWaterReflection { get; set; }
+        internal Color SceneFogColor { get; private set; }
+        internal float SceneFogDepth { get; private set; } = 10000f;
         public readonly DebugShader DebugShader;
         public readonly CabShader CabShader;
 
@@ -293,6 +309,14 @@ namespace Orts.Viewer3D
             PopupWindowShader = new PopupWindowShader(viewer, viewer.RenderProcess.GraphicsDevice);
             PrecipitationShader = new PrecipitationShader(viewer.RenderProcess.GraphicsDevice);
             SceneryShader = new SceneryShader(viewer.RenderProcess.GraphicsDevice);
+            if (!Program.RouteLightEditing)
+            {
+                try { ReloadRouteLights(PlatformRouteLights.Load(viewer.Simulator)); }
+                catch (Exception error) when (error is InvalidDataException || error is IOException || error is UnauthorizedAccessException || error is InvalidOperationException)
+                {
+                    Trace.TraceWarning("Route lights could not be loaded: {0}", error.Message);
+                }
+            }
             CabInteriorLights = new CabInteriorLightShader(viewer.RenderProcess.GraphicsDevice);
             var microtexPath = viewer.Simulator.RoutePath + @"\TERRTEX\microtex";
             try
@@ -317,6 +341,12 @@ namespace Orts.Viewer3D
             }
             ShadowMapShader = new ShadowMapShader(viewer.RenderProcess.GraphicsDevice);
             SkyShader = new SkyShader(viewer.RenderProcess.GraphicsDevice);
+            if (viewer.RenderProcess.GraphicsDevice.GraphicsProfile == GraphicsProfile.HiDef)
+            {
+                WaterShader = new WaterShader(viewer.RenderProcess.GraphicsDevice);
+                WaterNormalTexture = SharedTextureManager.LoadInternal(viewer.RenderProcess.GraphicsDevice,
+                    Path.Combine(viewer.ContentPath, "WaterNormal.png"));
+            }
             DebugShader = new DebugShader(viewer.RenderProcess.GraphicsDevice);
             CabShader = new CabShader(viewer.RenderProcess.GraphicsDevice, Vector4.One, Vector4.One, Vector3.One, Vector3.One);
 
@@ -566,10 +596,15 @@ namespace Orts.Viewer3D
                 var light = projectedCandidates[i];
                 // The sign identifies headlights whose cast travels through the fog.
                 float reciprocalRange = 1f / light.Distance;
-                if (light.IsHeadlight && SceneryShader.SupportsHeadlightFog)
-                    reciprocalRange = -reciprocalRange;
+                if (light.IsHeadlight)
+                {
+                    light.Color.W *= LightViewer.HeadlightCastScale;
+                    if (SceneryShader.SupportsHeadlightFog)
+                        reciprocalRange = -reciprocalRange;
+                }
                 projectedPositions[i] = new Vector4(light.Position, reciprocalRange);
-                projectedDirections[i] = new Vector4(light.Direction, 0.5f * (1 - light.MinDotProduct));
+                projectedDirections[i] = new Vector4(light.Direction,
+                    light.IsCoupledSpill ? -reciprocalRange : 0.5f * (1 - light.MinDotProduct));
                 projectedColors[i] = light.Color;
             }
             // Always upload the count, including zero, to clear lights after switching trains.
@@ -611,8 +646,11 @@ namespace Orts.Viewer3D
 
             SceneryShader.SetLightVector_ZFar(sunDirection, Viewer.Settings.ViewingDistance);
             float visibility = frame.FogVisibilityM;
-            SceneryShader.SetHeadlightFog(frame.FogMedium.Y);
+            SceneryShader.SetHeadlightFog(frame.FogMedium.Y, frame.CabHeadlightView);
+            SceneryShader.SetWetWeather(new Vector4(frame.RainStrength, (float)(Viewer.RealTime % 3600.0),
+                (Viewer.Camera.TileX & 15) * 2048, -(Viewer.Camera.TileZ & 15) * 2048));
             UpdateSignalCastLights();
+            if (routeLights != null) frame.ApplyRouteLights(routeLights, SceneryShader, sunDirection.Y);
 
             if (SceneryShader.SupportsProjectedLights)
             {
@@ -684,6 +722,8 @@ namespace Orts.Viewer3D
             fogColor = Color.Lerp(fogColor, new Color(new Vector3(stormGrey)), storm);
             // Even at maximum night fog, leave some contrast in the first few metres.
             float sceneFogDepth = MathHelper.Lerp(visibility, MathF.Max(visibility, 28f), 1f - daylight);
+            SceneFogColor = fogColor;
+            SceneFogDepth = sceneFogDepth;
             SceneryShader.Overcast = overcast;
             var lightning = frame.Lightning;
             SceneryShader.Parameters["LightningFlash"]?.SetValue(lightning.Brightness);
@@ -866,6 +906,14 @@ namespace Orts.Viewer3D
         readonly float MipMapBias;
         protected Texture2D Texture;
         private readonly string TexturePath;
+        readonly bool wetGround;
+
+        internal float WetSurfaceKind(ShapeFlags flags) =>
+            (flags & ShapeFlags.Interior) != 0 ? 0f :
+            (flags & ShapeFlags.Train) != 0 ? 1f :
+            (flags & ShapeFlags.Track) != 0 ? 2f :
+            (flags & ShapeFlags.PlatformSurface) != 0 ? 5f :
+            wetGround || (flags & ShapeFlags.WetGround) != 0 ? 3f : 0f;
         protected Texture2D NightTexture;
         byte AceAlphaBits;   // the number of bits in the ace file's alpha channel 
         IEnumerator<EffectPass> ShaderPassesDarkShade;
@@ -887,6 +935,7 @@ namespace Orts.Viewer3D
             Options = options;
             MipMapBias = mipMapBias;
             TexturePath = texturePath;
+            wetGround = StaticShape.IsWetGroundPath(texturePath);
             Texture = SharedMaterialManager.MissingTexture;
             NightTexture = SharedMaterialManager.MissingTexture;
             // <CSComment> if "trainset" is in the path (true for night textures for 3DCabs) deferred load of night textures is disabled 
@@ -1080,6 +1129,8 @@ namespace Orts.Viewer3D
                     shader.SetMatrix(item.XNAMatrix, ref XNAViewMatrix, ref XNAProjectionMatrix);
                     shader.ZBias = item.RenderPrimitive.ZBias;
                     shader.SetSignalCastReceiver(item.Flags);
+                    shader.SetWetSurface(!Viewer.MaterialManager.RenderingWaterReflection && item.RainDraw == null
+                        ? WetSurfaceKind(item.Flags) : 0f);
                     shader.SetShadowReceiver(item.ShadowOwner, (item.Flags & ShapeFlags.Train) != 0 && CastsShadow);
                     shader.Parameters["CabRainPaneCount"]?.SetValue(0);
                     if (item.RainDraw is CabRain.DrawState rain && GetBlending() && !graphicsDevice.DepthStencilState.DepthBufferWriteEnable)
@@ -1101,6 +1152,7 @@ namespace Orts.Viewer3D
                 }
             }
             shader.SetSignalCastReceiver(ShapeFlags.None);
+            shader.SetWetSurface(0f);
             shader.SetShadowReceiver(0);
             shader.Parameters["CabRainPaneCount"]?.SetValue(0);
         }
@@ -1217,6 +1269,7 @@ namespace Orts.Viewer3D
             Normal,
             Forest,
             Blocker,
+            RoutePick,
         }
 
         public ShadowMapMaterial(Viewer viewer)
@@ -1260,10 +1313,12 @@ namespace Orts.Viewer3D
                     var isWire = (item.Flags & ShapeFlags.Wire) != 0;
                     var doubleSided = isWire || item.Material is SceneryMaterial scenery && scenery.DoubleSidedShadow;
                     graphicsDevice.RasterizerState = currentMode == Mode.Blocker ? RasterizerState.CullClockwise :
-                        doubleSided || currentMode == Mode.Forest ? RasterizerState.CullNone : RasterizerState.CullCounterClockwise;
-                    shader.SetData(ref wvp, item.Material.GetShadowTexture());
-                    shader.SetCaster(item.ShadowOwner, isWire ? wireExpansion : 0f, useOwners,
-                        item.Material is SceneryMaterial surface ? surface.ShadowAlphaCutoff : 0.5f);
+                        doubleSided || currentMode == Mode.Forest || currentMode == Mode.RoutePick ? RasterizerState.CullNone : RasterizerState.CullCounterClockwise;
+                    var shadowTexture = item.Material.GetShadowTexture();
+                    shader.SetData(ref wvp, shadowTexture);
+                    float alphaCutoff = item.Material is SceneryMaterial surface ? surface.ShadowAlphaCutoff : 0.5f;
+                    if (currentMode == Mode.RoutePick && shadowTexture == null) alphaCutoff = 0;
+                    shader.SetCaster(item.ShadowOwner, isWire ? wireExpansion : 0f, useOwners, alphaCutoff);
                     ShaderPasses.Current.Apply();
                     // SamplerStates can only be set after the ShaderPasses.Current.Apply().
                     graphicsDevice.SamplerStates[0] = item.Material.GetShadowTextureAddressMode();

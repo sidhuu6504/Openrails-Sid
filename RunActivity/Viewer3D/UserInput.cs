@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
 //
 // This file is part of Open Rails.
 //
@@ -48,6 +48,7 @@ namespace Orts.Viewer3D
         static KeyboardState LastKeyboardState;
         static MouseState LastMouseState;
         static bool MouseButtonsSwapped;
+        internal static bool CapsLockOn { get; private set; }
         public static int MouseSpeedX;
         public static int MouseSpeedY;
         public static RailDriverState RDState;
@@ -71,7 +72,9 @@ namespace Orts.Viewer3D
             LastKeyboardState = KeyboardState;
             LastMouseState = MouseState;
             // Make sure we have an "idle" (everything released) keyboard and mouse state if the window isn't active.
-            KeyboardState = game.IsActive ? new KeyboardState(GetKeysWithPrintScreenFix(Keyboard.GetState())) : new KeyboardState();
+            var keyboard = game.IsActive ? Keyboard.GetState() : new KeyboardState();
+            CapsLockOn = keyboard.CapsLock;
+            KeyboardState = game.IsActive ? new KeyboardState(GetKeysWithPrintScreenFix(keyboard)) : keyboard;
             MouseState = game.IsActive ? Mouse.GetState() : new MouseState(0, 0, LastMouseState.ScrollWheelValue, ButtonState.Released, ButtonState.Released, ButtonState.Released, ButtonState.Released, ButtonState.Released);
             MouseButtonsSwapped = System.Windows.Forms.SystemInformation.MouseButtonsSwapped;
 

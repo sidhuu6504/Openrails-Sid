@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2013 by the Open Rails project.
+// COPYRIGHT 2013 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -34,7 +34,7 @@ namespace Orts.Viewer3D.Processes
         {
             Viewer = viewer;
             Viewer.Simulator.Paused = true;
-            Viewer.QuitWindow.Visible = true;
+            if (Viewer.QuitWindow != null) Viewer.QuitWindow.Visible = true;
         }
 
         internal override void BeginRender(RenderFrame frame)
@@ -51,12 +51,15 @@ namespace Orts.Viewer3D.Processes
                 Game.InactiveSleepTime = TimeSpan.Zero;
 
                 // We must create these forms on the main thread (Render) or they won't pump events correctly.
-                Program.MapForm = new MapViewer(Viewer.Simulator, Viewer);
-                Program.MapForm.Hide();
-
-                Program.SoundDebugForm = new SoundDebugForm(Viewer);
-                Program.SoundDebugForm.Hide();
-                Viewer.SoundDebugFormEnabled = false;
+                if (Viewer.RouteLightPreview == null)
+                {
+                    Program.MapForm = new MapViewer(Viewer.Simulator, Viewer);
+                    Program.MapForm.Hide();
+                    Program.SoundDebugForm = new SoundDebugForm(Viewer);
+                    Program.SoundDebugForm.Hide();
+                    Viewer.SoundDebugFormEnabled = false;
+                }
+                else Viewer.RouteLightPreview.CreateToolbar();
 
                 FirstFrame = false;
             }

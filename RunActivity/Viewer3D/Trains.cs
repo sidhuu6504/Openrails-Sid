@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -127,7 +127,8 @@ namespace Orts.Viewer3D
         {
             var visibleCars = new List<TrainCar>();
             var removeDistance = Viewer.Settings.ViewingDistance * 1.5f;
-            visibleCars.Add(Viewer.PlayerLocomotive);
+            if (Viewer.PlayerLocomotive != null)
+                visibleCars.Add(Viewer.PlayerLocomotive);
             foreach (var train in Viewer.Simulator.Trains)
                 foreach (var car in train.Cars)
                     if (WorldLocation.ApproximateDistance(Viewer.Camera.CameraWorldLocation, car.WorldPosition.WorldLocation) < removeDistance && car != Viewer.PlayerLocomotive)
@@ -152,6 +153,7 @@ namespace Orts.Viewer3D
             {
                 frame.TrainShadowOwner = 0;
             }
+            if (Viewer.RouteLightPreview != null) return;
             // Do the lights separately for proper alpha sorting
             foreach (var car in cars.Values)
                 car.lightDrawer?.PrepareFrame(frame, elapsedTime);
@@ -159,6 +161,9 @@ namespace Orts.Viewer3D
 
         TrainCarViewer LoadCar(TrainCar car)
         {
+            if (Viewer.RouteLightPreview != null && car is MSTSWagon previewCar)
+                return new PreviewCarViewer(Viewer, previewCar);
+
             TrainCarViewer carViewer =
                 car is MSTSDieselLocomotive ? new MSTSDieselLocomotiveViewer(Viewer, car as MSTSDieselLocomotive) :
                 car is MSTSElectricLocomotive ? new MSTSElectricLocomotiveViewer(Viewer, car as MSTSElectricLocomotive) :
@@ -171,5 +176,37 @@ namespace Orts.Viewer3D
                 carViewer.lightDrawer = new LightViewer(Viewer, car, carViewer);
             return carViewer;
         }
+
+        sealed class PreviewCarViewer : TrainCarViewer
+        {
+            readonly PoseableShape body;
+            readonly PoseableShape freight;
+
+            public PreviewCarViewer(Viewer viewer, MSTSWagon car) : base(viewer, car)
+            {
+                var folder = Path.GetDirectoryName(car.WagFilePath) + @"\";
+                const ShapeFlags flags = ShapeFlags.Train | ShapeFlags.ShadowCaster;
+                if (!string.IsNullOrEmpty(car.MainShapeFileName))
+                    body = new PoseableShape(viewer, folder + car.MainShapeFileName + '\0' + folder, car.WorldPosition, flags);
+                if (!string.IsNullOrEmpty(car.FreightShapeFileName))
+                    freight = new PoseableShape(viewer, folder + car.FreightShapeFileName + '\0' + folder, car.WorldPosition, flags);
+            }
+
+            public override void InitializeUserInputCommands() { }
+            public override void HandleUserInput(ElapsedTime elapsedTime) { }
+
+            public override void PrepareFrame(RenderFrame frame, ElapsedTime elapsedTime)
+            {
+                body?.PrepareFrame(frame, elapsedTime);
+                freight?.PrepareFrame(frame, elapsedTime);
+            }
+
+            internal override void Mark()
+            {
+                body?.Mark();
+                freight?.Mark();
+            }
+        }
+
     }
 }

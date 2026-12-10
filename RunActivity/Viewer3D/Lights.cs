@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
+// COPYRIGHT 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -54,6 +54,7 @@ namespace Orts.Viewer3D
             public float MinDotProduct;
             public Vector4 Color;
             public bool IsHeadlight;
+            public bool IsCoupledSpill;
         }
 
         public sealed class ProjectedLightFrame
@@ -77,7 +78,10 @@ namespace Orts.Viewer3D
         readonly TrainCar Car;
         readonly TrainCarViewer CarViewer;
         readonly Material LightGlowMaterial;
+        readonly bool hasAuthoredDimBeam;
         readonly Material LightConeMaterial;
+        readonly List<int> animatedLightShapes = new List<int>();
+        readonly List<ProjectedLight> projectedLights = new List<ProjectedLight>();
         readonly List<FogLight> fogBeams = new List<FogLight>();
 
         public int TrainHeadlight;
@@ -103,6 +107,40 @@ namespace Orts.Viewer3D
         // Independent light switches, cached for condition change detection.
         public bool WhiteMarker;
         public bool RedMarker;
+        internal bool IndependentCabLights;
+        bool rearCabActive;
+        bool inactiveWhiteMarker;
+        bool inactiveRedMarker;
+        int inactiveHeadlight;
+
+        internal bool UsesCabLightState(Light light, LightCondition condition) =>
+            IndependentCabLights && light.States.Count > 0 &&
+            (condition.WhiteMarker != LightSwitchCondition.Ignore || condition.RedMarker != LightSwitchCondition.Ignore ||
+             (condition.Headlight != LightHeadlightCondition.Ignore &&
+              condition.FlasherLight == LightSwitchCondition.Ignore &&
+              condition.PantoSpark == LightSwitchCondition.Ignore &&
+              condition.TorchSignal == LightSwitchCondition.Ignore &&
+              condition.DepartureSignal == LightSwitchCondition.Ignore));
+
+        bool IsInactiveCabLight(Light light)
+        {
+            // INC Unit/Coupling describes the consist, not the switch's physical end.
+            // In particular, red marker definitions can use the opposite Unit from white.
+            float z = light.States[0].Position.Z;
+            bool rear = z < 0f || (z == 0f && light.Conditions.Any(condition =>
+                condition.Unit == LightUnitCondition.FirstRev || condition.Unit == LightUnitCondition.Last));
+            return rear != rearCabActive;
+        }
+
+        internal int HeadlightFor(Light light, bool fromCab) =>
+            fromCab && IsInactiveCabLight(light) ? inactiveHeadlight : TrainHeadlight;
+
+        internal bool WhiteMarkerFor(Light light, bool fromCab) =>
+            fromCab && IsInactiveCabLight(light) ? inactiveWhiteMarker : WhiteMarker;
+
+        internal bool RedMarkerFor(Light light, bool fromCab) =>
+            fromCab && IsInactiveCabLight(light) ? inactiveRedMarker : RedMarker;
+
         public bool FlasherLight;
         public bool PantoSpark;
         public bool TorchSignal;
@@ -122,6 +160,10 @@ namespace Orts.Viewer3D
         public float LightConeFadeOut;
         public Vector3 LightConePosition;
         public Vector3 LightConeDirection;
+        internal const float HeadlightCastScale = 0.75f;
+        internal const float HeadlightDipDegrees = 3f;
+        static readonly float HeadlightDipSin = MathF.Sin(MathHelper.ToRadians(HeadlightDipDegrees));
+        static readonly float HeadlightDipCos = MathF.Cos(MathHelper.ToRadians(HeadlightDipDegrees));
         public float LightConeDistance;
         public float LightConeMinDotProduct;
         public Vector4 LightConeColor;
@@ -133,6 +175,10 @@ namespace Orts.Viewer3D
             CarViewer = carViewer;
 
             LightGlowMaterial = viewer.MaterialManager.Load("LightGlow", DefineFullTexturePath(Car.Lights.GeneralLightGlowGraphic));
+            hasAuthoredDimBeam = Car.Lights.Lights.Any(light => light.Type == LightType.Cone &&
+                light.States.Count > 0 && light.States[0].Radius >= 20f &&
+                light.Conditions.Any(condition => condition.Headlight == LightHeadlightCondition.Dim ||
+                    condition.Headlight == LightHeadlightCondition.DimBright));
             LightConeMaterial = viewer.MaterialManager.Load("LightCone");
 
             UpdateState();
@@ -243,6 +289,79 @@ namespace Orts.Viewer3D
             ActiveLightCone = newLightCone;
         }
 
+        internal readonly struct CoupledFace
+        {
+            internal readonly Vector3 Center;
+            internal readonly Vector3 Outward;
+            internal readonly float Radius;
+
+            internal CoupledFace(TrainCar car, Matrix location, Vector3 toward)
+            {
+                Outward = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitZ, location));
+                if (Vector3.Dot(Outward, toward - location.Translation) < 0f)
+                    Outward = -Outward;
+
+                float bodyLength = car.CarBodyLengthM > 0f ? car.CarBodyLengthM : car.CarLengthM;
+                float bodyHeight = MathF.Max(1f, car.CarHeightM - TrainCar.BogieHeightM);
+                Vector3 lift = Vector3.TransformNormal(Vector3.UnitY, location);
+                Center = location.Translation + Outward * (0.5f * bodyLength)
+                    + lift * (TrainCar.BogieHeightM + 0.36f * bodyHeight);
+                Radius = 0.44f * MathF.Max(car.CarWidthM, bodyHeight);
+            }
+
+            internal float ClipBeam(Vector3 position, ref Vector3 direction, float length)
+            {
+                // In the coupler gap align the short shaft's end cap with the receiving wall.
+                direction = -Outward;
+                return MathHelper.Clamp(Vector3.Dot(Center - position, direction) - 0.03f, 0f, length);
+            }
+        }
+
+        internal CoupledFace? GetCoupledFace(float localDirectionZ, out CoupledFace emittingFace)
+        {
+            emittingFace = default;
+            var cars = Car.Train?.Cars;
+            if (cars == null || cars.Count < 2 || MathF.Abs(localDirectionZ) <= 0.1f)
+                return null;
+
+            bool towardAhead = (localDirectionZ < 0f) != Car.Flipped;
+            if ((towardAhead ? cars[0] : cars[cars.Count - 1]) == Car)
+                return null;
+            var neighbour = towardAhead ? Car.CarAhead : Car.CarBehind;
+            if (neighbour?.Train != Car.Train)
+            {
+                int index = cars.IndexOf(Car);
+                int adjacent = index + (towardAhead ? -1 : 1);
+                if (index < 0 || adjacent < 0 || adjacent >= cars.Count)
+                    return null;
+                neighbour = cars[adjacent];
+            }
+
+            var ownPosition = Car.WorldPosition;
+            var otherPosition = neighbour.WorldPosition;
+            int tileX = Viewer.Camera.TileX;
+            int tileZ = Viewer.Camera.TileZ;
+            Matrix own = ownPosition.XNAMatrix * Matrix.CreateTranslation(
+                (ownPosition.TileX - tileX) * 2048f, 0f, -(ownPosition.TileZ - tileZ) * 2048f);
+            Matrix other = otherPosition.XNAMatrix * Matrix.CreateTranslation(
+                (otherPosition.TileX - tileX) * 2048f, 0f, -(otherPosition.TileZ - tileZ) * 2048f);
+            emittingFace = new CoupledFace(Car, own, other.Translation);
+            return new CoupledFace(neighbour, other, own.Translation);
+        }
+
+        void AddCoupledLight(CoupledFace face, Vector4 color, float intensity)
+        {
+            color.W *= intensity;
+            projectedLights.Add(new ProjectedLight
+            {
+                Position = face.Center,
+                Direction = face.Outward,
+                Distance = face.Radius,
+                Color = color,
+                IsCoupledSpill = true,
+            });
+        }
+
         public void PrepareFrame(RenderFrame frame, ElapsedTime elapsedTime)
         {
             bool lightStateChanged = UpdateState();
@@ -274,10 +393,11 @@ namespace Orts.Viewer3D
 
             Vector3 mstsLocation = new Vector3(xnaDTileTranslation.Translation.X, xnaDTileTranslation.Translation.Y, -xnaDTileTranslation.Translation.Z);
 
-            // Calculate XNA matrix for shape file objects by offsetting from car's location
-            // The new List<int> is intentional, this allows the dictionary to be changed while iterating
+            // Snapshot the keys so the dictionary values can be updated during iteration.
+            animatedLightShapes.Clear();
+            animatedLightShapes.AddRange(ShapeXNATranslations.Keys);
             int maxDepth = trainCarShape.Hierarchy.Max();
-            foreach (int index in new List<int>(ShapeXNATranslations.Keys))
+            foreach (int index in animatedLightShapes)
             {
                 Matrix res = trainCarShape.XNAMatrices[index];
                 int hIndex = trainCarShape.Hierarchy[index];
@@ -313,7 +433,7 @@ namespace Orts.Viewer3D
 #endif
 
             // Every enabled cone contributes independently, including fade-out and animated states.
-            var projectedLights = new List<ProjectedLight>();
+            projectedLights.Clear();
             fogBeams.Clear();
             foreach (var primitive in LightPrimitives)
             {
@@ -343,6 +463,12 @@ namespace Orts.Viewer3D
                 bool independentEndLight = cone.Light.Conditions.Any(c =>
                     c.WhiteMarker != LightSwitchCondition.Ignore || c.RedMarker != LightSwitchCondition.Ignore) || isFlasher;
                 bool headlight = !cone.IsPantographSpark && !independentEndLight && !isMarkerLight;
+                bool cabHeadlight = headlight && cone.Light.Conditions.Any(condition =>
+                    condition.Headlight != LightHeadlightCondition.Ignore && UsesCabLightState(cone.Light, condition));
+                int headlightLevel = HeadlightFor(cone.Light, cabHeadlight);
+                bool passingDim = headlight && Car.Train?.AIPassingHeadlightDim == true;
+                if (passingDim) headlightLevel = 1;
+                if (headlight) direction = DipHeadlight(direction);
                 bool physicallyCoupledFront = Car.Train != null && Car.Train.Cars.Count > 1 &&
                     (Car.Flipped ? Car.Train.LastCar : Car.Train.FirstCar) != Car;
                 bool physicallyCoupledRear = Car.Train != null && Car.Train.Cars.Count > 1 &&
@@ -351,17 +477,30 @@ namespace Orts.Viewer3D
                 bool pointingIntoCoupledCar = (localDirZ < -0.1f && physicallyCoupledFront) ||
                     (localDirZ > 0.1f && physicallyCoupledRear);
                 // Preserve this project's both-end marker/flasher requirement.
-                if (!isMarkerLight && !independentEndLight)
+                if (!isMarkerLight && !independentEndLight && !cabHeadlight)
                 {
                     if (pointingIntoCoupledCar || (!CarIsReversed && localDirZ > 0.1f) ||
                         (CarIsReversed && localDirZ < -0.1f) || Car.Train?.TrainType == Train.TRAINTYPE.STATIC)
                         continue;
                 }
+                CoupledFace? receivingFace = null;
+                CoupledFace emittingFace = default;
+                if (pointingIntoCoupledCar && cabHeadlight)
+                    receivingFace = GetCoupledFace(localDirZ, out emittingFace);
+
+                if (receivingFace.HasValue)
+                {
+                    // Diffuse transfer between the facing panels. The weaker return light uses the same tint.
+                    float strength = headlightLevel == 1 ? 1.25f : 2.40f;
+                    AddCoupledLight(receivingFace.Value, color, strength);
+                    AddCoupledLight(emittingFace, color, strength * 0.38f);
+                }
+
                 float maxAllowedDistance = range;
                 if (!isMarkerLight)
                 {
-                    if (TrainHeadlight == 1) maxAllowedDistance = 80f;
-                    else if (TrainHeadlight == 2) maxAllowedDistance = 150f;
+                    if (headlightLevel == 1) maxAllowedDistance = 80f;
+                    else if (headlightLevel == 2) maxAllowedDistance = 150f;
                     if (Car.Train != null && Car.Train.TrainType == Train.TRAINTYPE.AI && Math.Abs(Car.SpeedMpS) < 0.1f)
                         maxAllowedDistance = 35f;
                 }
@@ -381,16 +520,18 @@ namespace Orts.Viewer3D
                     if (redMarker) color.W *= 4.0f;
                     else if (whiteMarker) color.W *= 2.5f;
                 }
+                if (passingDim && !hasAuthoredDimBeam) color.W *= 0.45f;
                 color.W *= (cone.FadeIn || cone.FadeOut) ? MathHelper.Clamp(cone.Fade.X, 0f, 1f) : 1f;
-                projectedLights.Add(new ProjectedLight
-                {
-                    Position = position,
-                    Direction = direction,
-                    Distance = range,
-                    MinDotProduct = (float)Math.Cos(halfAngle),
-                    Color = color,
-                    IsHeadlight = headlight,
-                });
+                if (!receivingFace.HasValue)
+                    projectedLights.Add(new ProjectedLight
+                    {
+                        Position = position,
+                        Direction = direction,
+                        Distance = range,
+                        MinDotProduct = (float)Math.Cos(halfAngle),
+                        Color = color,
+                        IsHeadlight = headlight,
+                    });
 
                 if (frame.HasFogLightScattering && fogColor.W > 0f)
                 {
@@ -403,16 +544,19 @@ namespace Orts.Viewer3D
                         FogBeamKind kind = headlight ? FogBeamKind.Headlight : isFlasher ? FogBeamKind.Flasher : FogBeamKind.Marker;
                         float fogLength = kind switch
                         {
-                            FogBeamKind.Headlight when TrainHeadlight == 1 => MathF.Min(authoredRadius * 0.10f, 8f),
-                            FogBeamKind.Headlight => MathF.Min(authoredRadius * 0.08f, 12f),
+                            FogBeamKind.Headlight when headlightLevel == 1 => MathF.Min(authoredRadius * 0.35f, 22f),
+                            FogBeamKind.Headlight => MathF.Min(authoredRadius * 0.32f, 44f),
                             FogBeamKind.Flasher => MathF.Min(authoredRadius * 0.90f, 3f),
                             _ => MathF.Min(authoredRadius * 0.40f, pointingIntoCoupledCar ? 1f : 4f),
                         };
                         if (headlight)
                             fogColor.W = MathF.Min(fogColor.W, 0.45f * cone.Fade.X);
                         float fogStrength = headlight ? 3.65f : isFlasher ? 0.72f : 1.55f;
-                        fogBeams.Add(FogLight.Beam(kind, position, direction, fogLength, halfAngle,
-                            headlight ? 0.22f : 0.08f, fogColor, fogStrength));
+                        if (receivingFace.HasValue)
+                            fogLength = receivingFace.Value.ClipBeam(position, ref direction, fogLength);
+                        if (fogLength > 0.025f)
+                            fogBeams.Add(FogLight.Beam(kind, position, direction, fogLength, halfAngle,
+                                headlight ? 0.22f : 0.08f, fogColor, fogStrength));
                     }
                 }
             }
@@ -427,7 +571,7 @@ namespace Orts.Viewer3D
                         if (drawGlows)
                             frame.AddPrimitive(glow.SpecificGlowMaterial, glow, RenderPrimitiveGroup.Lights, ref lightMatrix);
                         if (scatterGlows)
-                            glow.AddFogLight(frame, lightMatrix, Car is MSTSLocomotive, fogBeams);
+                            glow.AddFogLight(frame, lightMatrix, this, Car is MSTSLocomotive, fogBeams);
                     }
 
             foreach (var beam in fogBeams)
@@ -442,8 +586,21 @@ namespace Orts.Viewer3D
                 LightConeDirection = Vector3.Transform(Vector3.Lerp(ActiveLightCone.Direction1, ActiveLightCone.Direction2, ActiveLightCone.Fade.Y), ShapeXNATranslations[coneIndex]);
                 LightConeDirection -= ShapeXNATranslations[coneIndex].Translation;
                 LightConeDirection.Normalize();
+                if (!ActiveLightCone.IsPantographSpark && ActiveLightCone.Light.States.Count > 0 &&
+                    ActiveLightCone.Light.States[0].Radius >= 20f &&
+                    !ActiveLightCone.Light.Conditions.Any(c => c.WhiteMarker != LightSwitchCondition.Ignore ||
+                        c.RedMarker != LightSwitchCondition.Ignore || c.FlasherLight != LightSwitchCondition.Ignore))
+                    LightConeDirection = DipHeadlight(LightConeDirection);
                 LightConeDistance = MathHelper.Lerp(ActiveLightCone.Distance1, ActiveLightCone.Distance2, ActiveLightCone.Fade.Y);
                 LightConeMinDotProduct = (float)Math.Cos(MathHelper.Lerp(ActiveLightCone.Angle1, ActiveLightCone.Angle2, ActiveLightCone.Fade.Y));
+                bool clipAtCoupling = ActiveLightCone.Light.Conditions.Any(condition =>
+                    condition.Headlight != LightHeadlightCondition.Ignore && UsesCabLightState(ActiveLightCone.Light, condition));
+                if (clipAtCoupling && GetCoupledFace(ActiveLightCone.Direction1.Z, out _) is CoupledFace face)
+                {
+                    var direction = LightConeDirection;
+                    LightConeDistance = MathF.Max(0.025f, face.ClipBeam(LightConePosition, ref direction, LightConeDistance));
+                    LightConeDirection = direction;
+                }
                 LightConeColor = Vector4.Lerp(ActiveLightCone.Color1, ActiveLightCone.Color2, ActiveLightCone.Fade.Y);
             }
         }
@@ -473,6 +630,21 @@ namespace Orts.Viewer3D
             color = lightState.Color.ToVector4();
         }
 
+        internal static Vector3 DipHeadlight(Vector3 direction)
+        {
+            // Pitch in the light's vertical plane so front and rear headlights both aim down.
+            float horizontal = MathF.Sqrt(direction.X * direction.X + direction.Z * direction.Z);
+            if (horizontal <= 0.0001f) return direction;
+
+            float dippedHorizontal = horizontal * HeadlightDipCos + direction.Y * HeadlightDipSin;
+            if (dippedHorizontal <= 0f) return Vector3.Down;
+
+            float horizontalScale = dippedHorizontal / horizontal;
+            return new Vector3(direction.X * horizontalScale,
+                direction.Y * HeadlightDipCos - horizontal * HeadlightDipSin,
+                direction.Z * horizontalScale);
+        }
+
         internal static Vector3 CalculateLightDirection(LightState state) =>
             Vector3.Transform(Vector3.Transform(-Vector3.UnitZ, Matrix.CreateRotationX(MathHelper.ToRadians(-state.Elevation.Y))),
                 Matrix.CreateRotationY(MathHelper.ToRadians(-state.Azimuth.Y)));
@@ -498,8 +670,18 @@ namespace Orts.Viewer3D
             // There are a lot of conditions now! IgnoredConditions[] stores which conditions are ignored, allowing shortcutting of many of these calculations
             // Should prevent some unneeded computation, but is a little messy. May revise in the future
 
+            var cabLocomotive = Car as MSTSLocomotive;
+            bool newIndependentCabLights = cabLocomotive != null && Car.Train != null &&
+                Car.Train == Viewer.PlayerTrain && !Car.Train.Autopilot;
+            bool newRearCabActive = newIndependentCabLights && cabLocomotive.UsingRearCab;
+            bool newInactiveWhiteMarker = newIndependentCabLights && cabLocomotive.InactiveWhiteMarker;
+            bool newInactiveRedMarker = newIndependentCabLights && cabLocomotive.InactiveRedMarker;
+            int newInactiveHeadlight = newIndependentCabLights ? cabLocomotive.InactiveHeadlight : 0;
+
             // Headlight
             int newTrainHeadlight = !Car.Lights.IgnoredConditions[0] ? (Car.Train?.TrainType != Train.TRAINTYPE.STATIC ? (leadLocomotiveCar != null ? leadLocomotiveCar.Headlight : 2) : 0) : 0;
+            if (newIndependentCabLights)
+                newTrainHeadlight = cabLocomotive.Headlight;
             // Unit
             bool locomotiveFlipped = leadLocomotiveCar != null && leadLocomotiveCar.Flipped;
             bool locomotiveReverseCab = leadLocomotive != null && leadLocomotive.UsingRearCab;
@@ -528,6 +710,8 @@ namespace Orts.Viewer3D
             WeatherType newWeather = !Car.Lights.IgnoredConditions[6] ? Viewer.Simulator.WeatherType : WeatherType.Clear;
             if (automaticAILights && !Car.Lights.IgnoredConditions[0])
                 newTrainHeadlight = !newIsDay || Viewer.Simulator.WeatherType == WeatherType.Rain ? 2 : 0;
+            if (newTrainHeadlight == 2 && !newIsDay && hasAuthoredDimBeam && Car.Train?.AIPassingHeadlightDim == true)
+                newTrainHeadlight = 1;
             // Coupling
             bool newCarCoupledFront = !Car.Lights.IgnoredConditions[7] && Car.Train != null && (Car.Train.Cars.Count > 1) && ((Car.Flipped ? Car.Train.LastCar : Car.Train.FirstCar) != Car);
             bool newCarCoupledRear = !Car.Lights.IgnoredConditions[7] && Car.Train != null && (Car.Train.Cars.Count > 1) && ((Car.Flipped ? Car.Train.FirstCar : Car.Train.LastCar) != Car);
@@ -568,6 +752,11 @@ namespace Orts.Viewer3D
                 (automaticAILights || sharedLightController?.WhiteMarker == true);
             bool newRedMarker = !Car.Lights.IgnoredConditions[16] && sharedLightController != null
                 && sharedLightController.RedMarker;
+            if (newIndependentCabLights)
+            {
+                newWhiteMarker = cabLocomotive.WhiteMarker;
+                newRedMarker = cabLocomotive.RedMarker;
+            }
             bool newFlasherLight = !Car.Lights.IgnoredConditions[17] && sharedLightController != null
                 && sharedLightController.FlasherLight;
             bool newPantoSpark = !Car.Lights.IgnoredConditions[18] && lightLocomotive != null
@@ -579,6 +768,11 @@ namespace Orts.Viewer3D
 
             if (
                 (TrainHeadlight != newTrainHeadlight) ||
+                (IndependentCabLights != newIndependentCabLights) ||
+                (rearCabActive != newRearCabActive) ||
+                (inactiveWhiteMarker != newInactiveWhiteMarker) ||
+                (inactiveRedMarker != newInactiveRedMarker) ||
+                (inactiveHeadlight != newInactiveHeadlight) ||
                 (CarIsReversed != newCarIsReversed) ||
                 (CarIsFirst != newCarIsFirst) ||
                 (CarIsLast != newCarIsLast) ||
@@ -606,6 +800,11 @@ namespace Orts.Viewer3D
                 )
             {
                 TrainHeadlight = newTrainHeadlight;
+                IndependentCabLights = newIndependentCabLights;
+                rearCabActive = newRearCabActive;
+                inactiveWhiteMarker = newInactiveWhiteMarker;
+                inactiveRedMarker = newInactiveRedMarker;
+                inactiveHeadlight = newInactiveHeadlight;
                 CarIsReversed = newCarIsReversed;
                 CarIsFirst = newCarIsFirst;
                 CarIsLast = newCarIsLast;
@@ -718,24 +917,26 @@ namespace Orts.Viewer3D
             foreach (var condition in Light.Conditions)
             {
                 bool thisEnabled = true;
-                // Independently switched markers and flashers apply at both locomotive ends,
+                // Manually controlled cab lights and flashers can illuminate either locomotive end,
                 // irrespective of consist position, cab orientation or coupling state.
                 // Scope this to the current condition group; retain normal rules for other lights.
-                bool ignoreUnitAndCoupling =
+                bool fromCab = lightViewer.UsesCabLightState(Light, condition);
+                bool ignoreUnitAndCoupling = fromCab ||
                     condition.WhiteMarker != LightSwitchCondition.Ignore ||
                     condition.RedMarker != LightSwitchCondition.Ignore ||
                     condition.FlasherLight != LightSwitchCondition.Ignore;
 
                 if (thisEnabled && condition.Headlight != LightHeadlightCondition.Ignore)
                 {
+                    int headlightLevel = lightViewer.HeadlightFor(Light, fromCab);
                     switch (condition.Headlight)
                     {
-                        case LightHeadlightCondition.Off: thisEnabled &= lightViewer.TrainHeadlight == 0; break;
-                        case LightHeadlightCondition.Dim: thisEnabled &= lightViewer.TrainHeadlight == 1; break;
-                        case LightHeadlightCondition.Bright: thisEnabled &= lightViewer.TrainHeadlight == 2; break;
-                        case LightHeadlightCondition.DimBright: thisEnabled &= lightViewer.TrainHeadlight >= 1; break;
-                        case LightHeadlightCondition.OffDim: thisEnabled &= lightViewer.TrainHeadlight <= 1; break;
-                        case LightHeadlightCondition.OffBright: thisEnabled &= lightViewer.TrainHeadlight != 1; break;
+                        case LightHeadlightCondition.Off: thisEnabled &= headlightLevel == 0; break;
+                        case LightHeadlightCondition.Dim: thisEnabled &= headlightLevel == 1; break;
+                        case LightHeadlightCondition.Bright: thisEnabled &= headlightLevel == 2; break;
+                        case LightHeadlightCondition.DimBright: thisEnabled &= headlightLevel >= 1; break;
+                        case LightHeadlightCondition.OffDim: thisEnabled &= headlightLevel <= 1; break;
+                        case LightHeadlightCondition.OffBright: thisEnabled &= headlightLevel != 1; break;
                         default: thisEnabled = false; break;
                     }
                 }
@@ -883,8 +1084,8 @@ namespace Orts.Viewer3D
                 {
                     switch (condition.WhiteMarker)
                     {
-                        case LightSwitchCondition.Off: thisEnabled &= !lightViewer.WhiteMarker; break;
-                        case LightSwitchCondition.On: thisEnabled &= lightViewer.WhiteMarker; break;
+                        case LightSwitchCondition.Off: thisEnabled &= !lightViewer.WhiteMarkerFor(Light, fromCab); break;
+                        case LightSwitchCondition.On: thisEnabled &= lightViewer.WhiteMarkerFor(Light, fromCab); break;
                         default: thisEnabled = false; break;
                     }
                 }
@@ -892,8 +1093,8 @@ namespace Orts.Viewer3D
                 {
                     switch (condition.RedMarker)
                     {
-                        case LightSwitchCondition.Off: thisEnabled &= !lightViewer.RedMarker; break;
-                        case LightSwitchCondition.On: thisEnabled &= lightViewer.RedMarker; break;
+                        case LightSwitchCondition.Off: thisEnabled &= !lightViewer.RedMarkerFor(Light, fromCab); break;
+                        case LightSwitchCondition.On: thisEnabled &= lightViewer.RedMarkerFor(Light, fromCab); break;
                         default: thisEnabled = false; break;
                     }
                 }
@@ -1054,7 +1255,7 @@ namespace Orts.Viewer3D
             UpdateState(lightViewer);
         }
 
-        internal void AddFogLight(RenderFrame frame, Matrix lightMatrix, bool isLocomotive,
+        internal void AddFogLight(RenderFrame frame, Matrix lightMatrix, LightViewer lightViewer, bool isLocomotive,
             List<FogLight> cones)
         {
             if (Fade.X <= 0f || Light.States.Count == 0)
@@ -1070,8 +1271,9 @@ namespace Orts.Viewer3D
             var position = Vector3.Lerp(first.Position, second.Position, Fade.Y);
             position.Z = -position.Z;
             position = Vector3.Transform(position, lightMatrix);
-            var direction = Vector3.TransformNormal(Vector3.Lerp(LightViewer.CalculateLightDirection(first),
-                LightViewer.CalculateLightDirection(second), Fade.Y), lightMatrix);
+            var localDirection = Vector3.Lerp(LightViewer.CalculateLightDirection(first),
+                LightViewer.CalculateLightDirection(second), Fade.Y);
+            var direction = Vector3.TransformNormal(localDirection, lightMatrix);
             if (direction.LengthSquared() < 0.000001f)
                 return;
             direction.Normalize();
@@ -1119,10 +1321,15 @@ namespace Orts.Viewer3D
                     condition.FlasherLight == LightSwitchCondition.Ignore);
             bool flasher = Light.Conditions.Any(condition => condition.FlasherLight != LightSwitchCondition.Ignore);
             FogBeamKind kind = headlight ? FogBeamKind.Headlight : flasher ? FogBeamKind.Flasher : FogBeamKind.Marker;
-            float length = headlight ? 8f : MathHelper.Clamp(radius * 8.5f, 0.8f, flasher ? 3f : 4f);
+            float length = headlight ? 22f : MathHelper.Clamp(radius * 8.5f, 0.8f, flasher ? 3f : 4f);
             float halfAngle = MathHelper.ToRadians(MathHelper.Lerp(first.Angle, second.Angle, Fade.Y)) * 0.5f;
             if (!(halfAngle > 0f && halfAngle < MathHelper.PiOver2))
                 halfAngle = headlight ? 0.10f : 0.32f;
+            if (headlight) direction = LightViewer.DipHeadlight(direction);
+            if (headlight && lightViewer.GetCoupledFace(localDirection.Z, out _) is LightViewer.CoupledFace face)
+                length = face.ClipBeam(position, ref direction, length);
+            if (length <= 0.025f)
+                return;
             frame.AddFogLight(FogLight.Beam(kind, position, direction, length, halfAngle, lensRadius,
                 color, headlight ? 2.2f : 0.40f));
         }

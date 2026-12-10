@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2021 by the Open Rails project.
+// COPYRIGHT 2021 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -111,10 +111,10 @@ namespace Orts.Viewer3D.Processes
 
         internal override void Dispose()
         {
-            Loading.Dispose();
-            LoadingScreen.Dispose();
-            LoadingBar.Dispose();
-            TimetableLoadingBar.Dispose();
+            Loading?.Dispose();
+            LoadingScreen?.Dispose();
+            LoadingBar?.Dispose();
+            TimetableLoadingBar?.Dispose();
             base.Dispose();
         }
 
@@ -162,7 +162,7 @@ namespace Orts.Viewer3D.Processes
 
             // Look for an action to perform.
             var action = "";
-            var actions = new[] { "start", "resume", "replay", "replay_from_save", "test"};
+            var actions = new[] { "route-preview", "start", "resume", "replay", "replay_from_save", "test"};
             foreach (var possibleAction in actions)
                 if (args.Contains("-" + possibleAction) || args.Contains("/" + possibleAction, StringComparer.OrdinalIgnoreCase))
                 {
@@ -201,6 +201,16 @@ namespace Orts.Viewer3D.Processes
                 // Do the action specified or write out some help.
                 switch (action)
                 {
+                    case "route-preview":
+                        InitLogging(settings, args);
+                        if (data.Length != 2 || !int.TryParse(data[1], out int previewTime))
+                            throw new InvalidCommandLine("Route preview needs a route folder and time of day.");
+                        InitLoading(settings, new[] { data[0] + ".route-preview" });
+                        Simulator = new Simulator(settings, data[0], false, routeDirectory: true);
+                        Simulator.StartRoutePreview(previewTime, Game.LoaderProcess.CancellationToken);
+                        Viewer = new Viewer(Simulator, Game);
+                        Game.ReplaceState(new GameStateViewer3D(Viewer));
+                        break;
                     case "start":
                     case "start-profile":
                         InitLogging(settings, args);

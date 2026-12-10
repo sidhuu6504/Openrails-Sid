@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -269,6 +269,9 @@ namespace Orts.Viewer3D
         Train = 32,
         Wire = 64,
         RoofEquipment = 128,
+        Track = 256,
+        WetGround = 512,
+        PlatformSurface = 1024,
         // NOTE: Use powers of 2 for values!
     }
 
@@ -287,8 +290,31 @@ namespace Orts.Viewer3D
         {
             Viewer = viewer;
             Location = position;
-            Flags = flags;
+            Flags = IsPlatformSurfacePath(path) ? flags | ShapeFlags.PlatformSurface :
+                IsWetGroundPath(path) ? flags | ShapeFlags.WetGround : flags;
             SharedShape = Viewer.ShapeManager.Get(path);
+        }
+
+        internal static bool IsPlatformSurfacePath(string path) => IsWetGroundPath(path, platformsOnly: true);
+
+        internal static bool IsWetGroundPath(string path, bool platformsOnly = false)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            int suffix = path.IndexOf('\0');
+            var name = Path.GetFileNameWithoutExtension(suffix >= 0 ? path.Substring(0, suffix) : path).ToLowerInvariant();
+            if (name.Contains("roof") || name.Contains("shelter") || name.Contains("light") || name.Contains("board") ||
+                name.Contains("vendor") || name.Contains("sign") || name.Contains("vehicle") || name.Contains("signal") ||
+                name.Contains("bench") || name.Contains("stall") || name.Contains("wall"))
+                return false;
+
+            int platform = name.IndexOf("_pf", StringComparison.Ordinal);
+            string sectionSuffix = platform >= 0 ? name.Substring(platform + 3) : string.Empty;
+            bool platformSection = sectionSuffix.Length > 0 && (char.IsDigit(sectionSuffix[0]) || sectionSuffix[0] == '_' ||
+                sectionSuffix.StartsWith("old", StringComparison.Ordinal) || sectionSuffix.StartsWith("filler", StringComparison.Ordinal));
+            bool platformSurface = platformSection || name.StartsWith("pffiller", StringComparison.Ordinal) ||
+                name.Contains("platform") || System.Text.RegularExpressions.Regex.IsMatch(name, @"(^|[_ -])pf\d");
+            return platformSurface || (!platformsOnly && (name.Contains("road") || name.Contains("asphalt") ||
+                name.Contains("pavement") || name.Contains("paver")));
         }
 
         public virtual void PrepareFrame(RenderFrame frame, ElapsedTime elapsedTime)
@@ -391,7 +417,8 @@ namespace Orts.Viewer3D
             var dTileZ = Location.TileZ - Viewer.Camera.TileZ;
             var mstsLocation = Location.Location + new Vector3(dTileX * 2048, 0, dTileZ * 2048);
             var xnaMatrix = Matrix.CreateTranslation(mstsLocation.X, mstsLocation.Y, -mstsLocation.Z);
-            if (!Viewer.Camera.InFov(mstsLocation, ObjectRadius) && !frame.CanCastShadow(mstsLocation, ObjectRadius, Flags))
+            if (!Viewer.Camera.InFov(mstsLocation, ObjectRadius) && !frame.CanCastShadow(mstsLocation, ObjectRadius, Flags) &&
+                !frame.CanReflectWetPlatform(mstsLocation, ObjectRadius, Flags))
                 return;
             foreach (var primitive in Primitives)
                 if (primitive.SubObjectIndex != 1 || !HasNightSubObj || Viewer.MaterialManager.sunDirection.Y < 0)
@@ -402,7 +429,7 @@ namespace Orts.Viewer3D
     public class StaticTrackShape : StaticShape
     {
         public StaticTrackShape(Viewer viewer, string path, WorldPosition position)
-            : base(viewer, path, position, ShapeFlags.AutoZBias)
+            : base(viewer, path, position, ShapeFlags.AutoZBias | ShapeFlags.Track)
         {
         }
     }
@@ -734,7 +761,7 @@ namespace Orts.Viewer3D
         uint MainRoute;                  // 0 or 1 - which route is considered the main route
 
         public SwitchTrackShape(Viewer viewer, string path, WorldPosition position, TrJunctionNode trj)
-            : base(viewer, path, position, ShapeFlags.AutoZBias)
+            : base(viewer, path, position, ShapeFlags.AutoZBias | ShapeFlags.Track)
         {
             TrJunctionNode = trj;
             TrackShape TS = viewer.Simulator.TSectionDat.TrackShapes.Get(TrJunctionNode.ShapeIndex);
@@ -1868,6 +1895,7 @@ namespace Orts.Viewer3D
 
     public class ShapePrimitive : RenderPrimitive, IDisposable
     {
+        internal float PlatformFloorHeight = float.NaN;
         public Material Material { get; protected set; }
         public int[] Hierarchy { get; protected set; } // the hierarchy from the sub_object
         public int HierarchyIndex { get; protected set; } // index into the hiearchy array which provides pose for this primitive
@@ -2739,6 +2767,35 @@ namespace Orts.Viewer3D
                             indexData.Add((ushort)index);
 
                     ShapePrimitives[primitiveIndex] = new ShapePrimitive(material, vertexBufferSet, indexData, sharedShape.Viewer.GraphicsDevice, hierarchy, vertexState.imatrix);
+                    if (StaticShape.IsPlatformSurfacePath(sharedShape.FilePath))
+                    {
+                        var vertices = sub_object.vertices;
+                        var points = sFile.shape.points;
+                        var normals = sFile.shape.normals;
+                        float bestArea = 0;
+                        for (int i = 0; i < indexData.Count; i += 3)
+                        {
+                            int ia = indexData[i], ib = indexData[i + 1], ic = indexData[i + 2];
+                            if (ia >= vertices.Count || ib >= vertices.Count || ic >= vertices.Count)
+                                continue;
+                            var a = vertices[ia];
+                            var b = vertices[ib];
+                            var c = vertices[ic];
+                            if ((uint)a.ipoint >= points.Count || (uint)b.ipoint >= points.Count || (uint)c.ipoint >= points.Count ||
+                                (uint)a.inormal >= normals.Count || (uint)b.inormal >= normals.Count || (uint)c.inormal >= normals.Count ||
+                                normals[a.inormal].Y < 0.82f || normals[b.inormal].Y < 0.82f || normals[c.inormal].Y < 0.82f)
+                                continue;
+                            var p = points[a.ipoint];
+                            var q = points[b.ipoint];
+                            var v = points[c.ipoint];
+                            float area = MathF.Abs((q.X - p.X) * (v.Z - p.Z) - (q.Z - p.Z) * (v.X - p.X));
+                            if (area > bestArea)
+                            {
+                                bestArea = area;
+                                ShapePrimitives[primitiveIndex].PlatformFloorHeight = (p.Y + q.Y + v.Y) / 3f;
+                            }
+                        }
+                    }
                     ShapePrimitives[primitiveIndex].SortIndex = ++totalPrimitiveIndex;
                     ++primitiveIndex;
 #if DEBUG_SHAPE_NORMALS
@@ -2972,7 +3029,8 @@ namespace Orts.Viewer3D
                 var displayDetailLevel = lodControl.DistanceLevels.Length - 1;
 
                 var radius = lodControl.DistanceLevels[displayDetailLevel].ViewSphereRadius;
-                if (!Viewer.Camera.InFov(mstsLocation, radius) && !frame.CanCastShadow(mstsLocation, radius, flags))
+                if (!Viewer.Camera.InFov(mstsLocation, radius) && !frame.CanCastShadow(mstsLocation, radius, flags) &&
+                    !frame.CanReflectWetPlatform(mstsLocation, radius, flags))
                     continue;
 
                 if (Viewer.Settings.LODBias == 100)

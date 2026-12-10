@@ -73,6 +73,14 @@ namespace Orts.Viewer3D
         };
 
         private RenderTarget2D solarScattering;
+        private RenderTarget2D sceneGeometry;
+        private RenderTarget2D reflectionHits;
+        private readonly BlendState reflectionBlend = new BlendState
+        {
+            ColorSourceBlend = Blend.One,
+            ColorDestinationBlend = Blend.InverseSourceAlpha,
+            ColorWriteChannels = ColorWriteChannels.Red | ColorWriteChannels.Green | ColorWriteChannels.Blue,
+        };
         private bool drawsSun;
         private bool usesSceneMask;
 
@@ -91,13 +99,14 @@ namespace Orts.Viewer3D
             }
         }
 
-        internal void Prepare(RenderTarget2D scene, Vector3 sun, Matrix view, Matrix projection, SolarAtmosphere atmosphere, Vector4 fogMedium)
+        internal void Prepare(RenderTarget2D scene, Vector3 sun, Matrix view, Matrix projection, SolarAtmosphere atmosphere, Vector4 fogMedium, bool sceneEdgeAntialiasing)
         {
             drawsSun = usesSceneMask = false;
             if (!IsReady) return;
 
             var parameters = postEffect.Parameters;
             parameters["PixelSize"].SetValue(new Vector2(1f / scene.Width, 1f / scene.Height));
+            parameters["SceneEdgeAA"]?.SetValue(sceneEdgeAntialiasing ? 1f : 0f);
 
             float sunStrength = 0f;
             float sunset = 0f;
@@ -212,6 +221,67 @@ namespace Orts.Viewer3D
             spriteBatch.End();
         }
 
+        internal bool BeginSceneReflections(RenderTarget2D scene)
+        {
+            if (postEffect?.Techniques["SceneReflection"] == null)
+                return false;
+
+            if (sceneGeometry == null || sceneGeometry.IsDisposed || sceneGeometry.Width != scene.Width ||
+                sceneGeometry.Height != scene.Height || sceneGeometry.MultiSampleCount != scene.MultiSampleCount)
+            {
+                sceneGeometry?.Dispose();
+                sceneGeometry = new RenderTarget2D(graphicsDevice, scene.Width, scene.Height, false,
+                    SurfaceFormat.HalfVector4, DepthFormat.None, scene.MultiSampleCount, RenderTargetUsage.PreserveContents);
+            }
+
+            for (int slot = 0; slot < 16; slot++)
+                if (ReferenceEquals(graphicsDevice.Textures[slot], sceneGeometry))
+                    graphicsDevice.Textures[slot] = null;
+            graphicsDevice.SetRenderTarget(sceneGeometry);
+            graphicsDevice.Clear(ClearOptions.Target, Color.Transparent, 1f, 0);
+            graphicsDevice.SetRenderTargets(new RenderTargetBinding(scene), new RenderTargetBinding(sceneGeometry));
+            return true;
+        }
+
+        internal void DrawSceneReflections(RenderTarget2D scene, Matrix projection, float strength, RouteLightFile appearance)
+        {
+            int width = Math.Max(1, (scene.Width + 1) / 2);
+            int height = Math.Max(1, (scene.Height + 1) / 2);
+            if (reflectionHits == null || reflectionHits.IsDisposed || reflectionHits.Width != width || reflectionHits.Height != height)
+            {
+                reflectionHits?.Dispose();
+                reflectionHits = new RenderTarget2D(graphicsDevice, width, height, false, SurfaceFormat.Color,
+                    DepthFormat.None, 0, RenderTargetUsage.DiscardContents);
+            }
+
+            graphicsDevice.SetRenderTarget(reflectionHits);
+            postEffect.Parameters["SceneGeometry"].SetValue(sceneGeometry);
+            postEffect.Parameters["ReflectionProjection"].SetValue(projection);
+            postEffect.Parameters["ReflectionInverseProjection"].SetValue(Matrix.Invert(projection));
+            postEffect.Parameters["ReflectionStrength"].SetValue(strength);
+            postEffect.Parameters["RouteSceneBlur"]?.SetValue(new Vector2(
+                appearance?.TrainWet?.Values.X ?? 1f, appearance?.TerrainWet?.Values.X ?? 1f));
+            postEffect.CurrentTechnique = postEffect.Techniques["SceneReflection"];
+            DrawFullscreen(scene, width, height);
+
+            // Restore the opaque scene and its depth before drawing glass, rain and particles.
+            for (int slot = 0; slot < 16; slot++)
+                if (ReferenceEquals(graphicsDevice.Textures[slot], scene) || ReferenceEquals(graphicsDevice.Textures[slot], sceneGeometry))
+                    graphicsDevice.Textures[slot] = null;
+            graphicsDevice.SetRenderTarget(scene);
+            postEffect.CurrentTechnique = postEffect.Techniques["ResolveSceneReflection"];
+            spriteBatch.Begin(SpriteSortMode.Immediate, reflectionBlend, SamplerState.LinearClamp,
+                DepthStencilState.None, RasterizerState.CullNone, postEffect);
+            spriteBatch.Draw(reflectionHits, new Rectangle(0, 0, scene.Width, scene.Height), Color.White);
+            spriteBatch.End();
+            postEffect.Parameters["SceneGeometry"].SetValue((Texture2D)null);
+            graphicsDevice.Textures[0] = null;
+            graphicsDevice.Textures[4] = null;
+            graphicsDevice.BlendState = BlendState.Opaque;
+            graphicsDevice.DepthStencilState = DepthStencilState.Default;
+            graphicsDevice.RasterizerState = RasterizerState.CullCounterClockwise;
+        }
+
         internal void Draw(RenderTarget2D scene)
         {
             if (!IsReady) return;
@@ -260,6 +330,9 @@ namespace Orts.Viewer3D
             postEffect?.Dispose();
             whitePixel?.Dispose();
             solarScattering?.Dispose();
+            sceneGeometry?.Dispose();
+            reflectionHits?.Dispose();
+            reflectionBlend.Dispose();
             alphaOnly.Dispose();
             noColor.Dispose();
             markDistant.Dispose();

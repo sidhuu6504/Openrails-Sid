@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2024 by the Open Rails project.
+// COPYRIGHT 2024 by the Open Rails project.
 //
 // This file is part of Open Rails.
 //
@@ -288,5 +288,8 @@ namespace ORTS.Common.Input
         [GetString("Cab 2 left reading light")] ControlRearReadingLeft,
         [GetString("Cab 2 right reading light")] ControlRearReadingRight,
         [GetString("Cab instrument lights")] ControlInstrumentLights,
+        [GetString("Control Inactive Cab White Marker")] ControlInactiveWhiteMarker,
+        [GetString("Control Inactive Cab Red Marker")] ControlInactiveRedMarker,
+        [GetString("Control Inactive Cab Headlight")] ControlInactiveHeadlight,
     }
 }

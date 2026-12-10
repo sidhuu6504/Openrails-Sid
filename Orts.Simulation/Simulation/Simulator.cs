@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -262,7 +262,7 @@ namespace Orts.Simulation
 
         public float TimetableLoadedFraction = 0.0f;    // Set by AI.PrerunAI(), Get by GameStateRunActivity.Update()
 
-        public Simulator(UserSettings settings, string activityPath, bool useOpenRailsDirectory, bool deterministic = false)
+        public Simulator(UserSettings settings, string activityPath, bool useOpenRailsDirectory, bool deterministic = false, bool routeDirectory = false)
         {
             Catalog = new GettextResourceManager("Orts.Simulation");
             Random = deterministic ? new Random(0) : new Random();
@@ -277,7 +277,7 @@ namespace Orts.Simulation
             CarVibrating = Settings.CarVibratingLevel; //0 no vib, 1-2 mid vib, 3 max vib
             UseSuperElevation = Settings.LegacySuperElevation;
             RouteTrackGaugeM = (float)Settings.SuperElevationGauge / 1000f; // Gauge in settings is given in mm, convert to m
-            RoutePath = Path.GetDirectoryName(Path.GetDirectoryName(activityPath));
+            RoutePath = routeDirectory ? activityPath : Path.GetDirectoryName(Path.GetDirectoryName(activityPath));
             if (useOpenRailsDirectory) RoutePath = Path.GetDirectoryName(RoutePath); // starting one level deeper!
             RoutePathName = Path.GetFileName(RoutePath);
             BasePath = Path.GetDirectoryName(Path.GetDirectoryName(RoutePath));
@@ -437,6 +437,16 @@ namespace Orts.Simulation
             Season = (SeasonType)int.Parse(season);
             WeatherType = (WeatherType)int.Parse(weather);
             IsAutopilotMode = true;
+        }
+
+        public void StartRoutePreview(double timeOfDay, CancellationToken cancellation)
+        {
+            ClockTime = timeOfDay;
+            WeatherType = WeatherType.Clear;
+            Signals = new Signals(this, SIGCFG, cancellation);
+            SuperElevation = new SuperElevation(this);
+            LevelCrossings = new LevelCrossings(this);
+            Trains = new TrainList(this);
         }
 
         public void Start(CancellationToken cancellation)
@@ -837,8 +847,15 @@ namespace Orts.Simulation
         /// elapsedClockSeconds represents the time since the last call to Simulator.Update
         /// Executes in the UpdaterProcess thread.
         /// </summary>
+        readonly AIPassingEffects aiPassingEffects = new AIPassingEffects();
+
         [CallOnThread("Updater")]
-        public void Update(float elapsedClockSeconds, float updateDurationSeconds)
+
+        public void Update(float elapsedClockSeconds, float updateDurationSeconds) =>
+            Update(elapsedClockSeconds, updateDurationSeconds, false);
+
+        [CallOnThread("Updater")]
+        public void Update(float elapsedClockSeconds, float updateDurationSeconds, bool isNight)
         {
             // Advance the times.
             GameTime += elapsedClockSeconds;
@@ -940,6 +957,8 @@ namespace Orts.Simulation
                     AI.ActivityUpdate(elapsedClockSeconds);
                 }
             }
+
+            aiPassingEffects.Update(Trains, PlayerLocomotive, elapsedClockSeconds, isNight);
 
             if (LevelCrossings != null)
             {

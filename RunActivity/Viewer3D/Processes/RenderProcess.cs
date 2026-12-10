@@ -1,4 +1,4 @@
-﻿// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
+// COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
 // This file is part of Open Rails.
 // 
@@ -50,6 +50,11 @@ namespace Orts.Viewer3D.Processes
         RenderFrame CurrentFrame;   // a frame contains a list of primitives to draw at a specified time
         RenderFrame NextFrame;      // we prepare the next frame in the background while the current one is rendering,
 
+        FpsSessionLog fpsLog;
+        Viewer fpsLogViewer;
+        long updateWaitTicks, drawStarted;
+        FpsUpdateTimes completedUpdate;
+
         public bool IsMouseVisible { get; set; }  // handles cross thread issues by signalling RenderProcess of a change
         public Cursor ActualCursor = Cursors.Default;
 
@@ -82,7 +87,9 @@ namespace Orts.Viewer3D.Processes
             Profiler.SetThread();
             Game.SetThreadLanguage();
 
-            Game.Window.Title = "Open Rails";
+            Game.Window.Title = Program.RouteLightEditing
+                ? "Route Light Editor"
+                : "Open Rails";
             GraphicsDeviceManager = new GraphicsDeviceManager(game);
 
             var windowSizeParts = Game.Settings.WindowSize.Split(new[] { 'x' }, 2);
@@ -285,7 +292,11 @@ namespace Orts.Viewer3D.Processes
 
             if (gameTime.TotalGameTime.TotalSeconds > 0.001)
             {
+                var waitStarted = Stopwatch.GetTimestamp();
                 Game.UpdaterProcess.WaitTillFinished();
+                updateWaitTicks = Stopwatch.GetTimestamp() - waitStarted;
+                // Snapshot the completed update before dispatching the next one.
+                completedUpdate = Game.UpdaterProcess.CompletedUpdate;
 
                 // Must be done in XNA Game thread.
                 UserInput.Update(Game);
@@ -301,6 +312,7 @@ namespace Orts.Viewer3D.Processes
             if (Game.State == null)
                 return;
 
+            drawStarted = Stopwatch.GetTimestamp();
             Profiler.Start();
             WatchdogToken.Ping();
 
@@ -359,10 +371,22 @@ namespace Orts.Viewer3D.Processes
             GraphicsDevice.DepthStencilState = DepthStencilState.None;
 
             Profiler.Stop();
+            var now = Stopwatch.GetTimestamp();
+            var viewer = Viewer;
+            if (viewer != fpsLogViewer)
+            {
+                fpsLog?.Dispose();
+                fpsLogViewer = viewer;
+                fpsLog = viewer != null && viewer.RouteLightPreview == null ? new FpsSessionLog(viewer) : null;
+            }
+            fpsLog?.Record(now, now - drawStarted, updateWaitTicks, completedUpdate,
+                CurrentFrame, GraphicsDevice.Metrics, Game.IsActive, !Game.LoaderProcess.Finished, DisplaySize);
         }
 
         internal void Stop()
         {
+            fpsLog?.Dispose();
+            fpsLog = null;
             Game.WatchdogProcess.Unregister(WatchdogToken);
 
             // these run in the Renderer thread, and thus cannot be disposed in GameStateViewer3D
